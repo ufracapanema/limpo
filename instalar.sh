@@ -57,6 +57,8 @@ apt-get install -y --no-install-recommends \
     obconf \
     tint2 \
     jgmenu \
+    menu-xdg \
+    desktop-file-utils \
     lightdm \
     lightdm-gtk-greeter \
     accountsservice \
@@ -201,42 +203,59 @@ EOF
 </openbox_menu>
 EOF
 
-    # Configuração visual e itens do jgmenu (Menu do botão no Tint2)
+    # Configuração do jgmenu:
+    # - position_mode = pointer evita desalinhamento ao mudar a resolução da tela
+    # - csv_cmd = apps lista todos os programas instalados no sistema (.desktop)
     cat << 'EOF' > "$HOME_DIR/.config/jgmenu/jgmenurc"
-tint2_look          = 1
-position_mode       = fixed
-menu_margin_x       = 4
-menu_margin_y       = 36
-menu_valign         = bottom
-menu_halign         = left
+stay_alive          = 0
+tint2_look          = 0
+position_mode       = pointer
+edge_snap_x         = 8
+edge_snap_y         = 36
+terminal_exec       = lxterminal
+terminal_args       = -e
+monitor             = 0
+item_margin_x       = 4
+item_margin_y       = 4
 item_height         = 28
+item_padding_x      = 8
+item_radius         = 4
+item_border         = 0
+sep_height          = 6
 font                = DejaVu Sans 10
-icon_size           = 18
+icon_size           = 20
 icon_theme          = Papirus-Dark
+arrow_string        = ▸
 color_menu_bg       = #1e1e1e 98
-color_menu_border   = #333333 100
+color_menu_border   = #383838 100
+color_norm_bg       = #1e1e1e 0
 color_norm_fg       = #eeeeee 100
 color_sel_bg        = #2b5b84 100
 color_sel_fg        = #ffffff 100
-color_sep_fg        = #444444 100
+color_sep_fg        = #383838 100
+csv_cmd             = apps
 EOF
 
+    # Atalhos principais fixos no topo do jgmenu + separador antes dos aplicativos do sistema
     cat << 'EOF' > "$HOME_DIR/.config/jgmenu/prepend.csv"
 Terminal,lxterminal,utilities-terminal
 Navegador Web,chromium,chromium
 Gerenciador de Arquivos,pcmanfm,system-file-manager
 ^sep()
+EOF
+
+    # Opções de sistema fixas no rodapé do jgmenu
+    cat << 'EOF' > "$HOME_DIR/.config/jgmenu/append.csv"
+^sep()
 Resolução de Tela,lxrandr,preferences-desktop-display
 Conexões de Rede,nm-connection-editor,preferences-system-network
-Aparência do Openbox,obconf,preferences-desktop-theme
-Configurar Painel,tint2conf,preferences-desktop
 ^sep()
 Encerrar Sessão,openbox --exit,system-log-out
 Reiniciar,systemctl reboot,system-reboot
 Desligar,systemctl poweroff,system-shutdown
 EOF
 
-    # Painel Tint2 com botão de Menu funcional (jgmenu_run)
+    # Painel Tint2 com botão de Menu funcional
     cat << 'EOF' > "$HOME_DIR/.config/tint2/tint2rc"
 # Backgrounds
 rounded = 0
@@ -264,7 +283,7 @@ panel_position = bottom center horizontal
 panel_layer = top
 panel_monitor = all
 
-# Botão de Menu (abre o jgmenu alinhado ao botão)
+# Botão de Menu
 button = new
 button_text = ☰ Menu
 button_tooltip = Abrir menu de aplicativos
@@ -300,6 +319,10 @@ clock_font_color = #ffffff 100
 clock_padding = 6 2
 clock_background_id = 0
 EOF
+
+    # Atualiza cache de ícones e arquivos .desktop
+    update-desktop-database /usr/share/applications 2>/dev/null || true
+    gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark 2>/dev/null || true
 
     chown -R "$USUARIO":"$USUARIO" "$HOME_DIR/.config" "$HOME_DIR/.gtkrc-2.0" "$HOME_DIR/.profile"
     printf "=== Perfil configurado com sucesso para: %s ===\n" "$USUARIO"
