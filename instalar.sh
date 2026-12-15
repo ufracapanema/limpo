@@ -62,14 +62,7 @@ apt-get install -y --no-install-recommends \
     arandr \
     xdotool
 
-# Configura o LightDM para mostrar a lista de usuários na tela de login
-mkdir -p /etc/lightdm/lightdm.conf.d
-cat << 'EOF' > /etc/lightdm/lightdm.conf.d/01-usuarios.conf
-[Seat:*]
-greeter-hide-users=false
-EOF
-
-printf "=== [5/7] Instalando rede, navegador e utilitários ===\n"
+printf "=== [5/7] Instalando rede, navegador, temas e utilitários ===\n"
 apt-get install -y --no-install-recommends \
     network-manager \
     network-manager-gnome \
@@ -83,22 +76,66 @@ apt-get install -y --no-install-recommends \
     gvfs-backends \
     lxpolkit \
     fonts-dejavu-core \
-    papirus-icon-theme
+    orchis-gtk-theme \
+    papirus-icon-theme \
+    gtk2-engines-murrine
 
 if [ -f /etc/NetworkManager/NetworkManager.conf ]; then
     sed -i 's/managed=false/managed=true/g' /etc/NetworkManager/NetworkManager.conf
 fi
 
+# Configura o LightDM para mostrar lista de usuários e usar Orchis + Papirus
+mkdir -p /etc/lightdm/lightdm.conf.d
+cat << 'EOF' > /etc/lightdm/lightdm.conf.d/01-usuarios.conf
+[Seat:*]
+greeter-hide-users=false
+EOF
+
+cat << 'EOF' > /etc/lightdm/lightdm-gtk-greeter.conf
+[greeter]
+theme-name=Orchis-Dark
+icon-theme-name=Papirus-Dark
+font-name=DejaVu Sans 10
+background=#1e1e1e
+EOF
+
 systemctl enable NetworkManager
 systemctl enable lightdm
 
-printf "=== [6/7] Configurando ambiente gráfico do usuário ===\n"
+printf "=== [6/7] Configurando ambiente gráfico e temas do usuário ===\n"
 USUARIO=$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd)
 
 if [ -n "$USUARIO" ]; then
     HOME_DIR=$(eval echo "~$USUARIO")
     mkdir -p "$HOME_DIR/.config/openbox"
     mkdir -p "$HOME_DIR/.config/tint2"
+    mkdir -p "$HOME_DIR/.config/gtk-3.0"
+    mkdir -p "$HOME_DIR/.config/gtk-4.0"
+
+    # Tema GTK 3 e GTK 4 padrão (Orchis-Dark + Papirus-Dark)
+    cat << 'EOF' > "$HOME_DIR/.config/gtk-3.0/settings.ini"
+[Settings]
+gtk-theme-name=Orchis-Dark
+gtk-icon-theme-name=Papirus-Dark
+gtk-font-name=DejaVu Sans 10
+gtk-cursor-theme-name=Adwaita
+gtk-application-prefer-dark-theme=1
+EOF
+    cp "$HOME_DIR/.config/gtk-3.0/settings.ini" "$HOME_DIR/.config/gtk-4.0/settings.ini"
+
+    # Tema GTK 2 padrão para aplicativos legados
+    cat << 'EOF' > "$HOME_DIR/.gtkrc-2.0"
+gtk-theme-name="Orchis-Dark"
+gtk-icon-theme-name="Papirus-Dark"
+gtk-font-name="DejaVu Sans 10"
+EOF
+
+    # Garante que aplicativos GTK4/Libadwaita e X11 respeitem o tema
+    cat << 'EOF' >> "$HOME_DIR/.profile"
+
+# Tema visual padrão
+export GTK_THEME=Orchis-Dark
+EOF
 
     # Autostart do Openbox
     cat << 'EOF' > "$HOME_DIR/.config/openbox/autostart"
@@ -111,6 +148,12 @@ lxpolkit &
 # Ícone do gerenciador de rede na bandeja
 nm-applet &
 EOF
+
+    # Configura o tema escuro de borda de janela do Openbox (Onyx) para combinar com Orchis-Dark
+    if [ -f /etc/xdg/openbox/rc.xml ]; then
+        cp /etc/xdg/openbox/rc.xml "$HOME_DIR/.config/openbox/rc.xml"
+        sed -i 's|<name>Clearlooks</name>|<name>Onyx</name>|g' "$HOME_DIR/.config/openbox/rc.xml"
+    fi
 
     # Menu do Openbox em Português do Brasil
     cat << 'EOF' > "$HOME_DIR/.config/openbox/menu.xml"
@@ -223,7 +266,7 @@ clock_padding = 6 2
 clock_background_id = 0
 EOF
 
-    chown -R "$USUARIO":"$USUARIO" "$HOME_DIR/.config"
+    chown -R "$USUARIO":"$USUARIO" "$HOME_DIR/.config" "$HOME_DIR/.gtkrc-2.0" "$HOME_DIR/.profile"
     printf "=== Perfil configurado com sucesso para: %s ===\n" "$USUARIO"
 fi
 
