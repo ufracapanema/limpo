@@ -51,16 +51,16 @@ if [ -f /etc/default/grub ]; then
 fi
 update-initramfs -u
 
-printf "=== [4/7] Instalando Openbox, Tint2, LightDM e ARandR ===\n"
+printf "=== [4/7] Instalando Openbox, Tint2, jgmenu, LightDM e LXRandR ===\n"
 apt-get install -y --no-install-recommends \
     openbox \
     obconf \
     tint2 \
+    jgmenu \
     lightdm \
     lightdm-gtk-greeter \
     accountsservice \
-    arandr \
-    xdotool
+    lxrandr
 
 printf "=== [5/7] Instalando rede, navegador, temas e utilitários ===\n"
 apt-get install -y --no-install-recommends \
@@ -109,6 +109,7 @@ if [ -n "$USUARIO" ]; then
     HOME_DIR=$(eval echo "~$USUARIO")
     mkdir -p "$HOME_DIR/.config/openbox"
     mkdir -p "$HOME_DIR/.config/tint2"
+    mkdir -p "$HOME_DIR/.config/jgmenu"
     mkdir -p "$HOME_DIR/.config/gtk-3.0"
     mkdir -p "$HOME_DIR/.config/gtk-4.0"
 
@@ -123,14 +124,13 @@ gtk-application-prefer-dark-theme=1
 EOF
     cp "$HOME_DIR/.config/gtk-3.0/settings.ini" "$HOME_DIR/.config/gtk-4.0/settings.ini"
 
-    # Tema GTK 2 padrão para aplicativos legados
+    # Tema GTK 2 padrão
     cat << 'EOF' > "$HOME_DIR/.gtkrc-2.0"
 gtk-theme-name="Orchis-Dark"
 gtk-icon-theme-name="Papirus-Dark"
 gtk-font-name="DejaVu Sans 10"
 EOF
 
-    # Garante que aplicativos GTK4/Libadwaita e X11 respeitem o tema
     cat << 'EOF' >> "$HOME_DIR/.profile"
 
 # Tema visual padrão
@@ -149,13 +149,13 @@ lxpolkit &
 nm-applet &
 EOF
 
-    # Configura o tema escuro de borda de janela do Openbox (Onyx) para combinar com Orchis-Dark
+    # Configura o tema escuro de borda de janela do Openbox (Onyx)
     if [ -f /etc/xdg/openbox/rc.xml ]; then
         cp /etc/xdg/openbox/rc.xml "$HOME_DIR/.config/openbox/rc.xml"
         sed -i 's|<name>Clearlooks</name>|<name>Onyx</name>|g' "$HOME_DIR/.config/openbox/rc.xml"
     fi
 
-    # Menu do Openbox em Português do Brasil
+    # Menu do Openbox (clique direito na área de trabalho)
     cat << 'EOF' > "$HOME_DIR/.config/openbox/menu.xml"
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
@@ -171,8 +171,8 @@ EOF
     </item>
     <separator />
     <menu id="config-menu" label="Configurações">
-      <item label="Resolução de Tela (ARandR)">
-        <action name="Execute"><command>arandr</command></action>
+      <item label="Resolução de Tela">
+        <action name="Execute"><command>lxrandr</command></action>
       </item>
       <item label="Conexões de Rede">
         <action name="Execute"><command>nm-connection-editor</command></action>
@@ -201,7 +201,42 @@ EOF
 </openbox_menu>
 EOF
 
-    # Painel Tint2 com botão de Menu à esquerda, tarefas, bandeja e relógio
+    # Configuração visual e itens do jgmenu (Menu do botão no Tint2)
+    cat << 'EOF' > "$HOME_DIR/.config/jgmenu/jgmenurc"
+tint2_look          = 1
+position_mode       = fixed
+menu_margin_x       = 4
+menu_margin_y       = 36
+menu_valign         = bottom
+menu_halign         = left
+item_height         = 28
+font                = DejaVu Sans 10
+icon_size           = 18
+icon_theme          = Papirus-Dark
+color_menu_bg       = #1e1e1e 98
+color_menu_border   = #333333 100
+color_norm_fg       = #eeeeee 100
+color_sel_bg        = #2b5b84 100
+color_sel_fg        = #ffffff 100
+color_sep_fg        = #444444 100
+EOF
+
+    cat << 'EOF' > "$HOME_DIR/.config/jgmenu/prepend.csv"
+Terminal,lxterminal,utilities-terminal
+Navegador Web,chromium,chromium
+Gerenciador de Arquivos,pcmanfm,system-file-manager
+^sep()
+Resolução de Tela,lxrandr,preferences-desktop-display
+Conexões de Rede,nm-connection-editor,preferences-system-network
+Aparência do Openbox,obconf,preferences-desktop-theme
+Configurar Painel,tint2conf,preferences-desktop
+^sep()
+Encerrar Sessão,openbox --exit,system-log-out
+Reiniciar,systemctl reboot,system-reboot
+Desligar,systemctl poweroff,system-shutdown
+EOF
+
+    # Painel Tint2 com botão de Menu funcional (jgmenu_run)
     cat << 'EOF' > "$HOME_DIR/.config/tint2/tint2rc"
 # Backgrounds
 rounded = 0
@@ -229,7 +264,7 @@ panel_position = bottom center horizontal
 panel_layer = top
 panel_monitor = all
 
-# Botão de Menu
+# Botão de Menu (abre o jgmenu alinhado ao botão)
 button = new
 button_text = ☰ Menu
 button_tooltip = Abrir menu de aplicativos
@@ -237,7 +272,7 @@ button_font = DejaVu Sans Bold 10
 button_font_color = #ffffff 100
 button_background_id = 3
 button_padding = 8 2
-button_lclick_command = xdotool click 3
+button_lclick_command = jgmenu_run
 
 # Taskbar
 taskbar_mode = single_desktop
