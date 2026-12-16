@@ -67,9 +67,9 @@ update-initramfs -u
 
 
 # ==============================================================================
-# BLOCO 4: GERENCIADOR DE JANELAS, PAINEL, MENU E TELA DE LOGIN
+# BLOCO 4: GERENCIADOR DE JANELAS, PAINEL, MENU E LOGIN MINIMALISTA (GREETD)
 # ==============================================================================
-printf "=== [4/7] Instalando Openbox, Tint2, jgmenu, LightDM e LXRandR ===\n"
+printf "=== [4/7] Instalando Openbox, Tint2, jgmenu, greetd/tuigreet e LXRandR ===\n"
 apt-get install -y --no-install-recommends \
     openbox \
     obconf \
@@ -78,14 +78,13 @@ apt-get install -y --no-install-recommends \
     menu-xdg \
     desktop-file-utils \
     xdg-user-dirs \
-    lightdm \
-    lightdm-gtk-greeter \
-    accountsservice \
+    greetd \
+    tuigreet \
     lxrandr
 
 
 # ==============================================================================
-# BLOCO 5: REDE, NAVEGADOR, GERENCIADOR DE ARQUIVOS, TEMAS E ÍCONES
+# BLOCO 5: REDE, NAVEGADOR, GERENCIADOR DE ARQUIVOS, TEMAS E SERVIÇO GREETD
 # ==============================================================================
 printf "=== [5/7] Instalando rede, Chromium, Orchis GTK e ícones Papirus ===\n"
 apt-get install -y --no-install-recommends \
@@ -113,23 +112,21 @@ if [ -f /etc/NetworkManager/NetworkManager.conf ]; then
     sed -i 's/managed=false/managed=true/g' /etc/NetworkManager/NetworkManager.conf
 fi
 
-# Configura LightDM: lista de usuários visível + tema Orchis-Dark e Papirus-Dark
-mkdir -p /etc/lightdm/lightdm.conf.d
-cat << 'EOF' > /etc/lightdm/lightdm.conf.d/01-usuarios.conf
-[Seat:*]
-greeter-hide-users=false
+# Configura o greetd com tuigreet no tty1 iniciando a sessão do Openbox
+mkdir -p /etc/greetd
+cat << 'EOF' > /etc/greetd/config.toml
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --remember --remember-user-session --asterisks --greeting 'Acesso ao Sistema' --cmd openbox-session"
+user = "_greetd"
 EOF
 
-cat << 'EOF' > /etc/lightdm/lightdm-gtk-greeter.conf
-[greeter]
-theme-name=Orchis-Dark
-icon-theme-name=Papirus-Dark
-font-name=DejaVu Sans 10
-background=#1e1e1e
-EOF
-
+# Garante o alvo gráfico padrão e ativa os serviços
+systemctl set-default graphical.target
 systemctl enable NetworkManager
-systemctl enable lightdm
+systemctl enable greetd
 
 
 # ==============================================================================
