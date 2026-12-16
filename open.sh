@@ -3,6 +3,7 @@
 # pt-BR, Orchis escuro, Papirus escuro, Intel HD 2000/3000 (2a geracao)
 #
 # Uso (como root):  bash instalar-openbox.sh SEU_USUARIO
+# So o Plymouth:    bash instalar-openbox.sh --plymouth
 set -euo pipefail
 trap 'echo -e "\n[ERRO] Falhou na linha $LINENO. Copie as mensagens acima para analisar." >&2' ERR
 
@@ -11,6 +12,54 @@ aviso() { echo -e "\033[1;33m[AVISO] $*\033[0m"; }
 erro()  { echo -e "\033[1;31m[ERRO] $*\033[0m" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || erro "Rode como root:  su -   e depois   bash instalar-openbox.sh SEU_USUARIO"
+
+configurar_plymouth() {
+  msg "Tela de inicializacao (Plymouth, tema bgrt)"
+  apt-get install -y --no-install-recommends plymouth plymouth-themes initramfs-tools
+
+  # driver Intel carregado cedo, para a animacao aparecer desde o comeco
+  grep -qx i915 /etc/initramfs-tools/modules 2>/dev/null || echo i915 >> /etc/initramfs-tools/modules
+  mkdir -p /etc/initramfs-tools/conf.d
+  echo 'FRAMEBUFFER=y' > /etc/initramfs-tools/conf.d/splash
+
+  if command -v update-grub >/dev/null; then
+    mkdir -p /etc/default/grub.d
+    cat > /etc/default/grub.d/99-plymouth.cfg <<'EOF'
+for _p in quiet splash loglevel=3 vt.global_cursor_default=0; do
+  case " $GRUB_CMDLINE_LINUX_DEFAULT " in
+    *" $_p "*) ;;
+    *) GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT $_p" ;;
+  esac
+done
+GRUB_TIMEOUT=2
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_GFXMODE=auto
+GRUB_GFXPAYLOAD_LINUX=keep
+EOF
+    update-grub
+  else
+    aviso "GRUB nao encontrado. Adicione 'quiet splash' ao seu bootloader manualmente."
+  fi
+
+  local tema=bgrt
+  if [[ ! -f /usr/share/plymouth/themes/bgrt/bgrt.plymouth ]]; then
+    tema=spinner
+    aviso "Tema bgrt nao encontrado, usando o spinner."
+  fi
+  plymouth-set-default-theme "$tema"
+  update-initramfs -u -k all
+}
+
+if [[ "${1:-}" == --plymouth ]]; then
+  . /etc/os-release
+  [[ "${ID:-}" == debian && "${VERSION_ID:-}" == 13 ]] || erro "Este script foi feito para o Debian 13."
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  configurar_plymouth
+  msg "Pronto! Reinicie o computador com:  systemctl reboot"
+  exit 0
+fi
+
 USUARIO="${1:-${SUDO_USER:-}}"
 [[ -n "$USUARIO" && "$USUARIO" != root ]] || erro "Informe o usuario:  bash instalar-openbox.sh SEU_USUARIO"
 id "$USUARIO" &>/dev/null || erro "O usuario '$USUARIO' nao existe."
@@ -351,6 +400,8 @@ runuser -u "$USUARIO" -- env LANG=pt_BR.UTF-8 xdg-user-dirs-update || true
 for g in audio video netdev lpadmin plugdev; do
   getent group "$g" >/dev/null && usermod -aG "$g" "$USUARIO"
 done
+
+configurar_plymouth
 
 msg "Ativando os servicos"
 systemctl enable NetworkManager lightdm cups avahi-daemon
