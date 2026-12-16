@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Debian 13 (Trixie) minimo: Openbox + tint2 + jgmenu + picom
-# pt-BR completo, Orchis escuro, Papirus escuro, deteccao automatica de hardware/VM
+# pt-BR completo, Arc-Dark, Papirus escuro, deteccao automatica de hardware/VM
 #
 # Uso via curl (usuario comum com sudo):
 #   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash
@@ -34,7 +34,7 @@ banner() {
   echo -e "${C_AZUL}${C_BOLD}"
   echo "  ╭──────────────────────────────────────────────────────╮"
   echo "  │       DEBIAN 13 (TRIXIE) • OPENBOX MINIMAL           │"
-  echo "  │   Orchis Dark • Papirus • Deteccao Automatica HW     │"
+  echo "  │    Arc-Dark • Papirus • Deteccao Automatica HW       │"
   echo "  ╰──────────────────────────────────────────────────────╯"
   echo -e "${C_RESET}"
 }
@@ -327,15 +327,17 @@ main() {
     cups cups-client cups-filters system-config-printer cups-pk-helper \
     printer-driver-all avahi-daemon ipp-usb
 
-  etapa "Instalando aplicativos base e navegador Chromium"
-  executar_apt "Aplicativos e Chromium instalados" install -y --no-install-recommends \
+  etapa "Instalando aplicativos, compactadores, PDF e Chromium"
+  executar_apt "Aplicativos, Xarchiver, Atril e Chromium instalados" install -y --no-install-recommends \
     xfce4-power-manager upower lxtask \
-    xfce4-terminal thunar thunar-volman thunar-archive-plugin xarchiver unzip \
-    gvfs gvfs-backends gvfs-fuse udisks2 tumbler chromium chromium-l10n chromium-sandbox
+    xfce4-terminal thunar thunar-volman thunar-archive-plugin \
+    xarchiver zip unzip p7zip-full unrar-free bzip2 xz-utils zstd tar gzip \
+    atril gvfs gvfs-backends gvfs-fuse udisks2 tumbler \
+    chromium chromium-l10n chromium-sandbox
 
-  etapa "Instalando temas Orchis Dark e icones Papirus"
+  etapa "Instalando tema Arc-Dark e icones Papirus"
   executar_apt "Pacotes visuais instalados" install -y --no-install-recommends \
-    orchis-gtk-theme papirus-icon-theme adwaita-icon-theme librsvg2-common \
+    arc-theme papirus-icon-theme adwaita-icon-theme librsvg2-common \
     gtk2-engines-murrine gnome-themes-extra dconf-cli dconf-gsettings-backend \
     gsettings-desktop-schemas
 
@@ -365,17 +367,14 @@ BACKSPACE="guess"
 EOF
   ok "Localizacao pt-BR completa e teclado ABNT2 definidos"
 
-  etapa "Aplicando tema escuro global (GTK2/3/4, dconf, LightDM, Chromium)"
+  etapa "Aplicando tema Arc-Dark global (GTK2/3/4, Openbox, LightDM, Chromium)"
   local TEMA=""
-  for t in Orchis-Dark Orchis-Dark-Compact; do
-    [[ -d "/usr/share/themes/$t/gtk-3.0" ]] && { TEMA="$t"; break; }
-  done
-  if [[ -z "$TEMA" ]]; then
-    for d in /usr/share/themes/Orchis*Dark*; do
-      [[ -d "$d/gtk-3.0" ]] && { TEMA="$(basename "$d")"; break; }
-    done
+  if [[ -d "/usr/share/themes/Arc-Dark/gtk-3.0" ]]; then
+    TEMA="Arc-Dark"
+  else
+    TEMA="Adwaita-dark"
+    aviso "Arc-Dark nao encontrado, usando Adwaita-dark."
   fi
-  [[ -n "$TEMA" ]] || { TEMA=Adwaita-dark; aviso "Orchis escuro nao encontrado, usando Adwaita-dark."; }
   local ICONES=Papirus-Dark
 
   local GTK_INI GTK2_RC
@@ -406,7 +405,7 @@ EOF
   mkdir -p /etc/chromium.d
   echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --force-dark-mode"' > /etc/chromium.d/modo-escuro
 
-  # LightDM: tema escuro + lista de usuarios visivel
+  # LightDM: tema Arc-Dark + lista de usuarios visivel
   mkdir -p /etc/lightdm/lightdm.conf.d /etc/lightdm/lightdm-gtk-greeter.conf.d
   cat > /etc/lightdm/lightdm.conf.d/50-usuarios.conf <<'EOF'
 [Seat:*]
@@ -417,56 +416,56 @@ EOF
 [greeter]
 theme-name=$TEMA
 icon-theme-name=$ICONES
-background=#1e1e1e
+background=#2f343f
 EOF
 
-  # Tema Openbox escuro com bordas finas (1px)
+  # Tema Openbox escuro alinhado a paleta oficial do Arc-Dark
   mkdir -p /usr/share/themes/Openbox-Escuro/openbox-3
   cat > /usr/share/themes/Openbox-Escuro/openbox-3/themerc <<'EOF'
 border.width: 1
-padding.width: 4
-padding.height: 2
+padding.width: 5
+padding.height: 3
 window.handle.width: 0
 window.client.padding.width: 0
 window.client.padding.height: 0
-window.active.border.color: #2c2c2c
-window.inactive.border.color: #1e1e1e
-window.active.client.color: #212121
-window.inactive.client.color: #212121
+window.active.border.color: #262b33
+window.inactive.border.color: #22262e
+window.active.client.color: #383c4a
+window.inactive.client.color: #2f343f
 window.active.title.bg: flat solid
-window.active.title.bg.color: #212121
+window.active.title.bg.color: #2f343f
 window.inactive.title.bg: flat solid
-window.inactive.title.bg.color: #1e1e1e
+window.inactive.title.bg.color: #262b33
 window.active.label.bg: parentrelative
 window.inactive.label.bg: parentrelative
-window.active.label.text.color: #eeeeee
-window.inactive.label.text.color: #777777
+window.active.label.text.color: #d3dae3
+window.inactive.label.text.color: #7c818c
 window.label.text.justify: center
 window.active.button.*.bg: parentrelative
 window.inactive.button.*.bg: parentrelative
-window.active.button.*.image.color: #cccccc
-window.inactive.button.*.image.color: #666666
+window.active.button.*.image.color: #d3dae3
+window.inactive.button.*.image.color: #7c818c
 menu.border.width: 1
-menu.border.color: #333333
+menu.border.color: #262b33
 menu.title.bg: flat solid
-menu.title.bg.color: #212121
-menu.title.text.color: #3281ea
+menu.title.bg.color: #2f343f
+menu.title.text.color: #5294e2
 menu.items.bg: flat solid
-menu.items.bg.color: #252525
-menu.items.text.color: #eeeeee
-menu.items.disabled.text.color: #777777
+menu.items.bg.color: #2f343f
+menu.items.text.color: #d3dae3
+menu.items.disabled.text.color: #7c818c
 menu.items.active.bg: flat solid
-menu.items.active.bg.color: #3281ea
+menu.items.active.bg.color: #5294e2
 menu.items.active.text.color: #ffffff
-menu.separator.color: #383838
+menu.separator.color: #383c4a
 osd.border.width: 1
-osd.border.color: #333333
+osd.border.color: #262b33
 osd.bg: flat solid
-osd.bg.color: #252525
+osd.bg.color: #2f343f
 osd.label.bg: parentrelative
-osd.label.text.color: #eeeeee
+osd.label.text.color: #d3dae3
 EOF
-  ok "Tema $TEMA, icones $ICONES, bordas escuras finas e LightDM aplicados"
+  ok "Tema $TEMA, icones $ICONES, bordas Arc-Dark e LightDM aplicados"
 
   etapa "Configurando ambiente do usuario ($USUARIO)"
   # Icone simbolico branco do Debian para o botao azul do menu
@@ -530,13 +529,13 @@ export LC_MESSAGES=pt_BR.UTF-8
 export LC_ALL=pt_BR.UTF-8
 EOF
 
-  # Configuracao do volumeicon: clique esquerdo abre o slider de altura (nao muta)
+  # Configuracao do volumeicon: clique esquerdo abre o controle de volume (pavucontrol)
   cat > "$TMP/.config/volumeicon/volumeicon" <<'EOF'
 [StatusIcon]
 stepsize=5
-onclick=
-lclick_command=
-mclick_command=pavucontrol
+onclick=pavucontrol
+lclick_command=pavucontrol
+mclick_command=
 use_horizontal_slider=false
 show_sound_level=true
 hotkey_up=XF86AudioRaiseVolume
@@ -588,7 +587,7 @@ EOF
   # Ordem no systray: Rede primeiro (esquerda), Volume depois (perto da data)
   cat > "$TMP/.config/openbox/autostart" <<'EOF'
 [ -x "$HOME/.screenlayout/padrao.sh" ] && "$HOME/.screenlayout/padrao.sh"
-xsetroot -solid "#1e1e1e"
+xsetroot -solid "#2f343f"
 picom --config "$HOME/.config/picom/picom.conf" -b
 nitrogen --restore &
 tint2 &
@@ -602,6 +601,8 @@ EOF
 Terminal,xfce4-terminal,utilities-terminal
 Gerenciador de arquivos,thunar,system-file-manager
 Navegador Chromium,chromium,chromium
+Leitor de PDF,atril,document-viewer
+Compactador de arquivos,xarchiver,utilities-file-archiver
 Gerenciador de tarefas,lxtask,utilities-system-monitor
 ^sep()
 Configurações,^checkout(config),preferences-system
@@ -634,31 +635,31 @@ menu_valign = bottom
 menu_margin_x = 4
 menu_margin_y = 38
 menu_width = 250
-menu_radius = 8
+menu_radius = 6
 item_height = 30
 font = DejaVu Sans 10
 icon_size = 22
 icon_theme = $ICONES
-color_menu_bg = #212121 100
-color_menu_border = #3c3c3c 100
-color_norm_bg = #212121 0
-color_norm_fg = #eeeeee 100
-color_sel_bg = #3281ea 100
+color_menu_bg = #2f343f 100
+color_menu_border = #262b33 100
+color_norm_bg = #2f343f 0
+color_norm_fg = #d3dae3 100
+color_sel_bg = #5294e2 100
 color_sel_fg = #ffffff 100
-color_sep_fg = #444444 100
+color_sep_fg = #383c4a 100
 EOF
 
   cat > "$TMP/.config/tint2/tint2rc" <<'EOF'
-# fundo 1: painel principal (escuro)
+# fundo 1: painel principal (Arc-Dark base)
 rounded = 0
 border_width = 0
-background_color = #181818 96
+background_color = #22262e 96
 border_color = #000000 0
 
-# fundo 2: botao Debian azul moderno
+# fundo 2: botao Debian azul Arc-Dark
 rounded = 6
 border_width = 0
-background_color = #3281ea 92
+background_color = #5294e2 95
 border_color = #000000 0
 
 # fundo 3: programa aberto em segundo plano (linha cinza embaixo)
@@ -666,19 +667,19 @@ rounded = 0
 border_width = 2
 border_sides = B
 background_color = #000000 0
-border_color = #888888 85
+border_color = #7c818c 85
 
 # fundo 4: programa ativo em foco (linha azul embaixo)
 rounded = 0
 border_width = 2
 border_sides = B
 background_color = #ffffff 8
-border_color = #3281ea 100
+border_color = #5294e2 100
 
 # fundo 5: area dos aplicativos abertos (cinza mais claro que a barra)
 rounded = 6
 border_width = 0
-background_color = #2b2b2b 95
+background_color = #2f343f 95
 border_color = #000000 0
 
 panel_items = PTSC
@@ -716,7 +717,7 @@ time1_format = %H:%M
 time2_format = %d/%m/%Y
 time1_font = DejaVu Sans Bold 9
 time2_font = DejaVu Sans 7
-clock_font_color = #eeeeee 100
+clock_font_color = #d3dae3 100
 clock_padding = 6 0
 clock_lclick_command = gsimplecal
 EOF
