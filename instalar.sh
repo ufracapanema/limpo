@@ -67,9 +67,9 @@ update-initramfs -u
 
 
 # ==============================================================================
-# BLOCO 4: GERENCIADOR DE JANELAS, PAINEL, MENU E LOGIN MINIMALISTA (GREETD)
+# BLOCO 4: GERENCIADOR DE JANELAS, PAINEL, MENU E UTILITÁRIOS GRÁFICOS
 # ==============================================================================
-printf "=== [4/7] Instalando Openbox, Tint2, jgmenu, greetd/tuigreet e LXRandR ===\n"
+printf "=== [4/7] Instalando Openbox, Tint2, jgmenu e LXRandR ===\n"
 apt-get install -y --no-install-recommends \
     openbox \
     obconf \
@@ -78,15 +78,13 @@ apt-get install -y --no-install-recommends \
     menu-xdg \
     desktop-file-utils \
     xdg-user-dirs \
-    greetd \
-    tuigreet \
     lxrandr
 
 
 # ==============================================================================
-# BLOCO 5: REDE, NAVEGADOR, GERENCIADOR DE ARQUIVOS, TEMAS E SERVIÇO GREETD
+# BLOCO 5: REDE, NAVEGADOR, TEMAS E GERENCIADOR DE LOGIN LY (TUI)
 # ==============================================================================
-printf "=== [5/7] Instalando rede, Chromium, Orchis GTK e ícones Papirus ===\n"
+printf "=== [5/7] Instalando rede, Chromium, temas e compilando o Ly ===\n"
 apt-get install -y --no-install-recommends \
     network-manager \
     network-manager-gnome \
@@ -105,28 +103,44 @@ apt-get install -y --no-install-recommends \
     hicolor-icon-theme \
     adwaita-icon-theme \
     librsvg2-common \
-    gtk2-engines-murrine
+    gtk2-engines-murrine \
+    git \
+    ca-certificates \
+    build-essential \
+    libpam0g-dev \
+    libxcb-xkb-dev \
+    zig
 
 # Habilita gerenciamento total das interfaces pelo NetworkManager
 if [ -f /etc/NetworkManager/NetworkManager.conf ]; then
     sed -i 's/managed=false/managed=true/g' /etc/NetworkManager/NetworkManager.conf
 fi
 
-# Configura o greetd com tuigreet no tty1 iniciando a sessão do Openbox
-mkdir -p /etc/greetd
-cat << 'EOF' > /etc/greetd/config.toml
-[terminal]
-vt = 1
+# Clona, compila e instala o Ly (fairyglade/ly)
+rm -rf /tmp/ly
+git clone --depth 1 https://github.com/fairyglade/ly.git /tmp/ly
+cd /tmp/ly
+zig build
+zig build installexe -Dinit_system=systemd
+cd /
+rm -rf /tmp/ly
 
-[default_session]
-command = "tuigreet --time --remember --remember-user-session --asterisks --greeting 'Acesso ao Sistema' --cmd openbox-session"
-user = "_greetd"
-EOF
+# Remove pacotes pesados de compilação para manter o sistema enxuto
+apt-get purge -y --auto-remove git build-essential libpam0g-dev libxcb-xkb-dev zig
 
-# Garante o alvo gráfico padrão e ativa os serviços
+# Ajusta a configuração do Ly (/etc/ly/config.ini) para salvar último usuário e sessão
+if [ -f /etc/ly/config.ini ]; then
+    sed -i 's/^#* *save *=.*/save = true/' /etc/ly/config.ini
+    sed -i 's/^#* *load *=.*/load = true/' /etc/ly/config.ini
+    sed -i 's/^#* *hide_borders *=.*/hide_borders = false/' /etc/ly/config.ini
+    sed -i 's/^#* *blank_password *=.*/blank_password = false/' /etc/ly/config.ini
+fi
+
+# Desativa o getty padrão no tty2 (onde o Ly atua por padrão) e ativa o serviço do Ly
+systemctl disable getty@tty2.service 2>/dev/null || true
 systemctl set-default graphical.target
 systemctl enable NetworkManager
-systemctl enable greetd
+systemctl enable ly.service
 
 
 # ==============================================================================
