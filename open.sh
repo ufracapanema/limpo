@@ -219,14 +219,12 @@ configurar_plymouth() {
   executar_apt "Pacotes do Plymouth e marca d'agua Debian instalados" install -y --no-install-recommends \
     plymouth plymouth-themes desktop-base initramfs-tools
 
-  # Garante simpledrm + modulos de GPU no initramfs para o framebuffer grafico abrir cedo
   for mod in simpledrm "${PLYMOUTH_MODULES[@]}"; do
     if modinfo "$mod" >/dev/null 2>&1; then
       grep -qx "$mod" /etc/initramfs-tools/modules 2>/dev/null || echo "$mod" >> /etc/initramfs-tools/modules
     fi
   done
 
-  # Garante o logotipo/nome do Debian na parte inferior do tema bgrt
   if [[ ! -e /usr/share/plymouth/themes/bgrt/watermark.png ]]; then
     for wm in \
       /usr/share/desktop-base/active-theme/plymouth/watermark.png \
@@ -502,6 +500,34 @@ EOF
 </svg>
 EOF
 
+  # Icones brancos (#d3dae3) garantidos para a bateria no systray
+  mkdir -p /usr/local/share/icons/hicolor/scalable/status
+  for nivel in empty caution low good full; do
+    case "$nivel" in
+      empty)   fill_w="0"  ;;
+      caution) fill_w="3"  ;;
+      low)     fill_w="5"  ;;
+      good)    fill_w="10" ;;
+      full)    fill_w="14" ;;
+    esac
+    cat > "/usr/local/share/icons/hicolor/scalable/status/battery-${nivel}-symbolic.svg" <<EOF
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="6" width="18" height="12" rx="2" fill="none" stroke="#d3dae3" stroke-width="2"/>
+  <rect x="20" y="9" width="2" height="6" rx="1" fill="#d3dae3"/>
+  <rect x="4" y="8" width="${fill_w}" height="8" rx="1" fill="#d3dae3"/>
+</svg>
+EOF
+    cat > "/usr/local/share/icons/hicolor/scalable/status/battery-${nivel}-charging-symbolic.svg" <<EOF
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="6" width="18" height="12" rx="2" fill="none" stroke="#d3dae3" stroke-width="2"/>
+  <rect x="20" y="9" width="2" height="6" rx="1" fill="#d3dae3"/>
+  <rect x="4" y="8" width="${fill_w}" height="8" rx="1" fill="#5294e2"/>
+  <path fill="#ffffff" d="M12 7l-3 5h2.5l-.5 5 3-5h-2.5z"/>
+</svg>
+EOF
+  done
+  gtk-update-icon-cache -f /usr/local/share/icons/hicolor >> "$LOG_FILE" 2>&1 || true
+
   # Wrapper robusto para o jgmenu dinamico (detecta novos programas instalados)
   cat > /usr/local/bin/menu-sistema <<'EOF'
 #!/bin/sh
@@ -681,12 +707,15 @@ EOF
 xsetroot -solid "#2f343f"
 picom --config "$HOME/.config/picom/picom.conf" -b
 nitrogen --restore &
-pgrep -x tint2 >/dev/null || tint2 &
+pkill -9 -f tint2 2>/dev/null || true
+pkill -9 -f volumeicon 2>/dev/null || true
+pkill -9 -f cbatticon 2>/dev/null || true
+tint2 &
 pgrep -x lxpolkit >/dev/null || lxpolkit &
 (sleep 1; pgrep -x nm-applet >/dev/null || nm-applet) &
-(sleep 3; pgrep -x volumeicon >/dev/null || volumeicon) &
+(sleep 3; volumeicon) &
 if ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
-  (sleep 5; pgrep -x cbatticon >/dev/null || cbatticon -u 5 -i symbolic -l 15 -r 5 -c "systemctl poweroff") &
+  (sleep 5; cbatticon -u 5 -i symbolic -l 15 -r 5 -c "systemctl poweroff") &
 fi
 (sleep 6; pgrep -x xfce4-power-manager >/dev/null || xfce4-power-manager) &
 EOF
@@ -704,18 +733,7 @@ EOF
 
   cat > "$TMP/.config/jgmenu/append.csv" <<'EOF'
 ^sep()
-Preferências do Sistema,^checkout(config),preferences-system
 Sair,^checkout(sair),system-shutdown
-
-^tag(config)
-Voltar,^back(),go-previous
-Rede,nm-connection-editor,network-workgroup
-Áudio,pavucontrol,audio-volume-high
-Resolução de vídeo,arandr,video-display
-Impressoras,system-config-printer,printer
-Papel de parede,nitrogen,preferences-desktop-wallpaper
-Energia,xfce4-power-manager-settings,battery
-Aparência das janelas,obconf,preferences-desktop-theme
 
 ^tag(sair)
 Voltar,^back(),go-previous
