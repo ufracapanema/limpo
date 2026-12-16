@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Debian 13 (Trixie) minimo: Openbox + tint2 + jgmenu
+# Debian 13 (Trixie) minimo: Openbox + tint2 + jgmenu + picom
 # pt-BR completo, Orchis escuro, Papirus escuro, deteccao automatica de hardware/VM
 #
 # Uso via curl (usuario comum com sudo):
@@ -302,10 +302,10 @@ main() {
   etapa "Atualizando repositorios APT"
   executar_apt "Repositorios atualizados" update
 
-  etapa "Instalando base grafica (Xorg + Mesa)"
-  executar_apt "Servidor grafico instalado" install -y --no-install-recommends \
+  etapa "Instalando base grafica (Xorg + Mesa + Picom)"
+  executar_apt "Servidor grafico e compositor instalados" install -y --no-install-recommends \
     xserver-xorg-core xserver-xorg-input-libinput xinit x11-xserver-utils x11-utils \
-    libgl1-mesa-dri dbus-user-session dbus-x11 polkitd lxpolkit \
+    libgl1-mesa-dri picom dbus-user-session dbus-x11 polkitd lxpolkit \
     ca-certificates xdg-utils xdg-user-dirs fonts-dejavu-core fonts-liberation \
     fonts-noto-color-emoji pciutils
 
@@ -341,17 +341,18 @@ main() {
 
   etapa "Configurando idioma pt-BR completo e teclado ABNT2"
   executar_apt "Pacotes de localizacao instalados" install -y --no-install-recommends \
-    locales locales-all task-portuguese task-brazilian-portuguese \
+    locales locales-all gettext-base task-portuguese task-brazilian-portuguese \
     hunspell-pt-br console-setup keyboard-configuration
   sed -i 's/^# *pt_BR.UTF-8 UTF-8/pt_BR.UTF-8 UTF-8/' /etc/locale.gen
   grep -q '^pt_BR.UTF-8 UTF-8' /etc/locale.gen || echo 'pt_BR.UTF-8 UTF-8' >> /etc/locale.gen
   locale-gen >> "$LOG_FILE" 2>&1
-  update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en LC_MESSAGES=pt_BR.UTF-8
+  update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en LC_MESSAGES=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8
 
   cat > /etc/profile.d/99-locale-ptbr.sh <<'EOF'
 export LANG=pt_BR.UTF-8
 export LANGUAGE=pt_BR:pt:en
 export LC_MESSAGES=pt_BR.UTF-8
+export LC_ALL=pt_BR.UTF-8
 EOF
   chmod 644 /etc/profile.d/99-locale-ptbr.sh
 
@@ -468,6 +469,14 @@ EOF
   ok "Tema $TEMA, icones $ICONES, bordas escuras finas e LightDM aplicados"
 
   etapa "Configurando ambiente do usuario ($USUARIO)"
+  # Icone simbolico branco do Debian para o botao azul do menu
+  mkdir -p /usr/local/share/icons
+  cat > /usr/local/share/icons/debian-branco.svg <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <path fill="#ffffff" d="M12.6 2.1c-4.7-.4-9.1 2.8-10 7.4-.9 4.5 1.8 9.2 6.2 10.6 1.5.5 3.1.6 4.7.3.4-.1.6-.5.5-.9-.1-.4-.5-.6-.9-.5-1.3.3-2.7.2-4-.2-3.7-1.2-6-5.2-5.2-9 .8-3.9 4.5-6.6 8.5-6.2 3.4.3 6.2 2.9 6.6 6.3.3 2.7-1.1 5.3-3.4 6.6-1.8 1-4 .9-5.6-.3-1.3-1-1.9-2.7-1.5-4.3.3-1.2 1.3-2.2 2.5-2.5 1-.2 2 .1 2.7.8.5.5.7 1.3.5 2-.2.6-.7 1.1-1.3 1.2-.4.1-.7-.2-.8-.5-.1-.3.1-.6.4-.7.2-.1.3-.2.3-.4.1-.2 0-.5-.2-.6-.3-.3-.8-.4-1.2-.3-.6.1-1.1.6-1.2 1.2-.2.9.1 1.8.8 2.3 1.1.8 2.5.9 3.7.2 1.8-1 2.8-3 2.5-5.1-.4-4-3.7-7.1-7.7-7.5z"/>
+</svg>
+EOF
+
   # Wrapper robusto para o jgmenu abrir sempre que clicado
   cat > /usr/local/bin/menu-sistema <<'EOF'
 #!/bin/sh
@@ -498,23 +507,36 @@ EOF
 
   local TMP
   TMP="$(mktemp -d)"
-  mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,volumeicon,gtk-3.0,gtk-4.0}
+  mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,volumeicon,picom,gtk-3.0,gtk-4.0}
   echo "$GTK_INI" > "$TMP/.config/gtk-3.0/settings.ini"
   echo "$GTK_INI" > "$TMP/.config/gtk-4.0/settings.ini"
   echo "$GTK2_RC" > "$TMP/.gtkrc-2.0"
+
+  # Compositor picom leve para eliminar pontas pretas nos cantos arredondados
+  cat > "$TMP/.config/picom/picom.conf" <<'EOF'
+backend = "xrender";
+vsync = true;
+shadow = false;
+fading = false;
+corner-radius = 0;
+unredir-if-possible = true;
+EOF
 
   # Variaveis de idioma nativas da sessao Openbox
   cat > "$TMP/.config/openbox/environment" <<'EOF'
 export LANG=pt_BR.UTF-8
 export LANGUAGE=pt_BR:pt:en
 export LC_MESSAGES=pt_BR.UTF-8
+export LC_ALL=pt_BR.UTF-8
 EOF
 
-  # Configuracao do volumeicon (clique esquerdo = slider vertical, clique mixer = pavucontrol)
+  # Configuracao do volumeicon: clique esquerdo abre o slider de altura (nao muta)
   cat > "$TMP/.config/volumeicon/volumeicon" <<'EOF'
 [StatusIcon]
 stepsize=5
-onclick=pavucontrol
+onclick=
+lclick_command=
+mclick_command=pavucontrol
 use_horizontal_slider=false
 show_sound_level=true
 hotkey_up=XF86AudioRaiseVolume
@@ -563,15 +585,17 @@ EOF
 </openbox_menu>
 EOF
 
+  # Ordem no systray: Rede primeiro (esquerda), Volume depois (perto da data)
   cat > "$TMP/.config/openbox/autostart" <<'EOF'
 [ -x "$HOME/.screenlayout/padrao.sh" ] && "$HOME/.screenlayout/padrao.sh"
 xsetroot -solid "#1e1e1e"
+picom --config "$HOME/.config/picom/picom.conf" -b
 nitrogen --restore &
 tint2 &
 lxpolkit &
-(sleep 2; nm-applet) &
-(sleep 2; volumeicon) &
-(sleep 2; xfce4-power-manager) &
+(sleep 1; nm-applet) &
+(sleep 3; volumeicon) &
+(sleep 4; xfce4-power-manager) &
 EOF
 
   cat > "$TMP/.config/jgmenu/menu.csv" <<'EOF'
@@ -625,16 +649,16 @@ color_sep_fg = #444444 100
 EOF
 
   cat > "$TMP/.config/tint2/tint2rc" <<'EOF'
-# fundo 1: painel
+# fundo 1: painel principal (escuro)
 rounded = 0
 border_width = 0
-background_color = #1e1e1e 95
+background_color = #181818 96
 border_color = #000000 0
 
-# fundo 2: botao Debian
+# fundo 2: botao Debian azul moderno
 rounded = 6
 border_width = 0
-background_color = #ffffff 8
+background_color = #3281ea 92
 border_color = #000000 0
 
 # fundo 3: programa aberto em segundo plano (linha cinza embaixo)
@@ -642,14 +666,20 @@ rounded = 0
 border_width = 2
 border_sides = B
 background_color = #000000 0
-border_color = #777777 80
+border_color = #888888 85
 
 # fundo 4: programa ativo em foco (linha azul embaixo)
 rounded = 0
 border_width = 2
 border_sides = B
-background_color = #ffffff 6
+background_color = #ffffff 8
 border_color = #3281ea 100
+
+# fundo 5: area dos aplicativos abertos (cinza mais claro que a barra)
+rounded = 6
+border_width = 0
+background_color = #2b2b2b 95
+border_color = #000000 0
 
 panel_items = PTSC
 panel_size = 100% 36
@@ -661,13 +691,14 @@ strut_policy = follow_size
 wm_menu = 1
 
 button = new
-button_icon = debian-swirl
+button_icon = /usr/local/share/icons/debian-branco.svg
 button_lclick_command = menu-sistema
 button_background_id = 2
-button_padding = 8 4
+button_padding = 10 5
 
 taskbar_mode = single_desktop
 taskbar_padding = 4 0 4
+taskbar_background_id = 5
 task_text = 0
 task_icon = 1
 task_maximum_size = 38 34
@@ -679,6 +710,7 @@ mouse_left = toggle_iconify
 systray_padding = 4 2 6
 systray_icon_size = 22
 systray_icon_theme = Papirus-Dark
+systray_sort = none
 
 time1_format = %H:%M
 time2_format = %d/%m/%Y
@@ -697,12 +729,12 @@ EOF
     install -o "$USUARIO" -g "$GRUPO" -m 644 "$f" "$dest"
   done < <(find "$TMP" -type f -print0)
   rm -rf "$TMP"
-  runuser -u "$USUARIO" -- env LANG=pt_BR.UTF-8 LC_MESSAGES=pt_BR.UTF-8 xdg-user-dirs-update --force >> "$LOG_FILE" 2>&1 || true
+  runuser -u "$USUARIO" -- env LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LC_MESSAGES=pt_BR.UTF-8 xdg-user-dirs-update --force >> "$LOG_FILE" 2>&1 || true
 
   for g in audio video netdev lpadmin plugdev render; do
     getent group "$g" >/dev/null && usermod -aG "$g" "$USUARIO"
   done
-  ok "Arquivos do Openbox, tint2, jgmenu e volumeicon gravados"
+  ok "Arquivos do Openbox, tint2, picom, jgmenu e volumeicon gravados"
 
   etapa "Configurando tela de boot (Plymouth)"
   configurar_plymouth
