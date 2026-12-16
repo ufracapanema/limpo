@@ -327,11 +327,12 @@ main() {
     cups cups-client cups-filters system-config-printer cups-pk-helper \
     printer-driver-all avahi-daemon ipp-usb
 
-  etapa "Instalando aplicativos, compactadores, PDF e Chromium"
-  executar_apt "Aplicativos, Xarchiver, Atril e Chromium instalados" install -y --no-install-recommends \
+  etapa "Instalando aplicativos, compactadores, PDF, discos externos e Chromium"
+  executar_apt "Aplicativos, Xarchiver, Atril, discos externos e Chromium instalados" install -y --no-install-recommends \
     xfce4-power-manager upower lxtask \
     xfce4-terminal thunar thunar-volman thunar-archive-plugin \
     xarchiver zip unzip p7zip-full unrar-free bzip2 xz-utils zstd tar gzip \
+    ntfs-3g exfatprogs dosfstools mtools \
     atril gvfs gvfs-backends gvfs-fuse udisks2 tumbler \
     chromium chromium-l10n chromium-sandbox
 
@@ -465,6 +466,11 @@ osd.bg.color: #2f343f
 osd.label.bg: parentrelative
 osd.label.text.color: #d3dae3
 EOF
+
+  # Remove os temas extras do Openbox para deixar apenas Openbox-Escuro no obconf
+  find /usr/share/themes -mindepth 2 -maxdepth 2 -type d -name "openbox-3" \
+    ! -path "/usr/share/themes/Openbox-Escuro/openbox-3" -exec rm -rf {} +
+
   ok "Tema $TEMA, icones $ICONES, bordas Arc-Dark e LightDM aplicados"
 
   etapa "Configurando ambiente do usuario ($USUARIO)"
@@ -507,9 +513,26 @@ EOF
   local TMP
   TMP="$(mktemp -d)"
   mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,volumeicon,picom,gtk-3.0,gtk-4.0}
+  mkdir -p "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml"
   echo "$GTK_INI" > "$TMP/.config/gtk-3.0/settings.ini"
   echo "$GTK_INI" > "$TMP/.config/gtk-4.0/settings.ini"
   echo "$GTK2_RC" > "$TMP/.gtkrc-2.0"
+
+  # Montagem automatica de discos externos no Thunar
+  cat > "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml/thunar-volman.xml" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="thunar-volman" version="1.0">
+  <property name="automount-drives" type="empty">
+    <property name="enabled" type="bool" value="true"/>
+  </property>
+  <property name="automount-media" type="empty">
+    <property name="enabled" type="bool" value="true"/>
+  </property>
+  <property name="autobrowse" type="empty">
+    <property name="enabled" type="bool" value="true"/>
+  </property>
+</channel>
+EOF
 
   # Compositor picom leve para eliminar pontas pretas nos cantos arredondados
   cat > "$TMP/.config/picom/picom.conf" <<'EOF'
