@@ -290,8 +290,8 @@ Desligar,systemctl poweroff,system-shutdown
 EOF
 
 # --- SUB-BLOCO 6.6: Ajuste de categorias e remoção de duplicatas no menu ---
-    # Oculta itens indesejados ou duplicados (exceto pcmanfm, que terá categoria ajustada)
-    OCULTAR_APPS="jgmenu.desktop pcmanfm-desktop-pref.desktop lxterminal.desktop chromium.desktop lxrandr.desktop nm-connection-editor.desktop"
+    # Oculta o tint2 (que já inicia sozinho), itens inúteis e duplicados (mantendo o configurador tint2conf)
+    OCULTAR_APPS="jgmenu.desktop tint2.desktop pcmanfm-desktop-pref.desktop lxterminal.desktop chromium.desktop lxrandr.desktop nm-connection-editor.desktop"
 
     for app in $OCULTAR_APPS; do
         if [ -f "/usr/share/applications/$app" ]; then
