@@ -289,31 +289,24 @@ Reiniciar,systemctl reboot,system-reboot
 Desligar,systemctl poweroff,system-shutdown
 EOF
 
-    # --- SUB-BLOCO 6.6: Checagem automática contra ícones/apps duplicados no menu ---
-    OCULTAR_APPS="jgmenu.desktop pcmanfm-desktop-pref.desktop"
+# --- SUB-BLOCO 6.6: Ajuste de categorias e remoção de duplicatas no menu ---
+    # Oculta itens indesejados ou duplicados (exceto pcmanfm, que terá categoria ajustada)
+    OCULTAR_APPS="jgmenu.desktop pcmanfm-desktop-pref.desktop lxterminal.desktop chromium.desktop lxrandr.desktop nm-connection-editor.desktop"
 
-    for cmd in $(awk -F',' 'NF >= 2 && $1 !~ /^\^/ {print $2}' "$HOME_DIR/.config/jgmenu/prepend.csv" "$HOME_DIR/.config/jgmenu/append.csv" | awk '{print $1}' | sort -u); do
-        case "$cmd" in
-            openbox|systemctl) continue ;;
-        esac
-        for desktop_file in /usr/share/applications/*.desktop; do
-            [ -f "$desktop_file" ] || continue
-            if grep -Eq "^Exec=(.*/)?${cmd}(\s|$)" "$desktop_file"; then
-                OCULTAR_APPS="$OCULTAR_APPS $(basename "$desktop_file")"
-            fi
-        done
-    done
-
-    for app in $(printf "%s\n" $OCULTAR_APPS | sort -u); do
+    for app in $OCULTAR_APPS; do
         if [ -f "/usr/share/applications/$app" ]; then
             cp "/usr/share/applications/$app" "$HOME_DIR/.local/share/applications/$app"
-            if grep -q "^NoDisplay=" "$HOME_DIR/.local/share/applications/$app"; then
-                sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$HOME_DIR/.local/share/applications/$app"
-            else
-                printf "\nNoDisplay=true\n" >> "$HOME_DIR/.local/share/applications/$app"
-            fi
+            sed -i '/^NoDisplay=/d;/^Hidden=/d' "$HOME_DIR/.local/share/applications/$app"
+            printf "\nNoDisplay=true\nHidden=true\n" >> "$HOME_DIR/.local/share/applications/$app"
         fi
     done
+
+    # Mantém o PCManFM nos favoritos (prepend.csv) e APENAS na categoria Sistema (remove de Acessórios)
+    if [ -f "/usr/share/applications/pcmanfm.desktop" ]; then
+        cp "/usr/share/applications/pcmanfm.desktop" "$HOME_DIR/.local/share/applications/pcmanfm.desktop"
+        sed -i '/^NoDisplay=/d;/^Hidden=/d;/^Categories=/d' "$HOME_DIR/.local/share/applications/pcmanfm.desktop"
+        printf "\nCategories=System;FileManager;\n" >> "$HOME_DIR/.local/share/applications/pcmanfm.desktop"
+    fi
 
     # --- SUB-BLOCO 6.7: Painel Tint2 (botão Menu à esquerda + barra só de ícones) ---
     cat << 'EOF' > "$HOME_DIR/.config/tint2/tint2rc"
