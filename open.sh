@@ -216,13 +216,27 @@ instalar_drivers_hardware() {
 }
 
 configurar_plymouth() {
-  executar_apt "Pacotes do Plymouth instalados" install -y --no-install-recommends plymouth plymouth-themes initramfs-tools
+  executar_apt "Pacotes do Plymouth e marca d'agua Debian instalados" install -y --no-install-recommends \
+    plymouth plymouth-themes desktop-base initramfs-tools
 
-  for mod in "${PLYMOUTH_MODULES[@]}"; do
+  # Garante simpledrm + modulos de GPU no initramfs para o framebuffer grafico abrir cedo
+  for mod in simpledrm "${PLYMOUTH_MODULES[@]}"; do
     if modinfo "$mod" >/dev/null 2>&1; then
       grep -qx "$mod" /etc/initramfs-tools/modules 2>/dev/null || echo "$mod" >> /etc/initramfs-tools/modules
     fi
   done
+
+  # Garante o logotipo/nome do Debian na parte inferior do tema bgrt
+  if [[ ! -e /usr/share/plymouth/themes/bgrt/watermark.png ]]; then
+    for wm in \
+      /usr/share/desktop-base/active-theme/plymouth/watermark.png \
+      /usr/share/plymouth/debian-logo.png; do
+      if [[ -f "$wm" ]]; then
+        ln -sf "$wm" /usr/share/plymouth/themes/bgrt/watermark.png
+        break
+      fi
+    done
+  fi
 
   mkdir -p /etc/initramfs-tools/conf.d
   echo 'FRAMEBUFFER=y' > /etc/initramfs-tools/conf.d/splash
@@ -335,7 +349,7 @@ main() {
 
   etapa "Instalando aplicativos, compactadores, PDF, discos externos e Chromium"
   executar_apt "Aplicativos, Xarchiver, Atril, discos externos e Chromium instalados" install -y --no-install-recommends \
-    xfce4-power-manager upower lxtask \
+    xfce4-power-manager cbatticon upower lxtask \
     xfce4-terminal thunar thunar-volman thunar-archive-plugin \
     xarchiver zip unzip p7zip-full unrar-free bzip2 xz-utils zstd tar gzip \
     ntfs-3g exfatprogs dosfstools mtools \
@@ -501,11 +515,19 @@ EOF
 
   local TMP
   TMP="$(mktemp -d)"
-  mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,volumeicon,picom,gtk-3.0,gtk-4.0}
+  mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,volumeicon,picom,gtk-3.0,gtk-4.0,autostart}
   mkdir -p "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml"
   echo "$GTK_INI" > "$TMP/.config/gtk-3.0/settings.ini"
   echo "$GTK_INI" > "$TMP/.config/gtk-4.0/settings.ini"
   echo "$GTK2_RC" > "$TMP/.gtkrc-2.0"
+
+  # Impede que o XDG autostart duplique o volumeicon
+  cat > "$TMP/.config/autostart/volumeicon.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Volume Icon
+Hidden=true
+EOF
 
   # Montagem automatica de discos externos no Thunar
   cat > "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml/thunar-volman.xml" <<'EOF'
@@ -523,7 +545,7 @@ EOF
 </channel>
 EOF
 
-  # Desativa o tray icon escuro do xfce4-power-manager (bateria branca nativa no tint2)
+  # Desativa o tray icon escuro do xfce4-power-manager (cbatticon cuida do icone branco)
   cat > "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfce4-power-manager" version="1.0">
@@ -653,7 +675,7 @@ EOF
 </openbox_menu>
 EOF
 
-  # Autostart sem duplicacao de processos
+  # Autostart: Rede -> Volume (unico) -> Bateria (icone grafico branco se notebook) -> Data
   cat > "$TMP/.config/openbox/autostart" <<'EOF'
 [ -x "$HOME/.screenlayout/padrao.sh" ] && "$HOME/.screenlayout/padrao.sh"
 xsetroot -solid "#2f343f"
@@ -663,10 +685,13 @@ pgrep -x tint2 >/dev/null || tint2 &
 pgrep -x lxpolkit >/dev/null || lxpolkit &
 (sleep 1; pgrep -x nm-applet >/dev/null || nm-applet) &
 (sleep 3; pgrep -x volumeicon >/dev/null || volumeicon) &
-(sleep 4; pgrep -x xfce4-power-manager >/dev/null || xfce4-power-manager) &
+if ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
+  (sleep 5; pgrep -x cbatticon >/dev/null || cbatticon -u 5 -i symbolic -l 15 -r 5 -c "systemctl poweroff") &
+fi
+(sleep 6; pgrep -x xfce4-power-manager >/dev/null || xfce4-power-manager) &
 EOF
 
-  # jgmenu dinamico: atalhos rapidos no topo + todos os programas instalados (csv_cmd = apps)
+  # jgmenu dinamico: nomes limpos (%n) sem detalhes entre () e sem submenu duplicado
   cat > "$TMP/.config/jgmenu/prepend.csv" <<'EOF'
 Terminal,xfce4-terminal,utilities-terminal
 Gerenciador de arquivos,thunar,system-file-manager
@@ -679,7 +704,7 @@ EOF
 
   cat > "$TMP/.config/jgmenu/append.csv" <<'EOF'
 ^sep()
-Configurações,^checkout(config),preferences-system
+Preferências do Sistema,^checkout(config),preferences-system
 Sair,^checkout(sair),system-shutdown
 
 ^tag(config)
@@ -704,6 +729,7 @@ EOF
 stay_alive = 0
 tint2_look = 0
 csv_cmd = apps
+csv_name_format = %n
 position_mode = fixed
 menu_halign = left
 menu_valign = bottom
@@ -757,7 +783,7 @@ border_width = 0
 background_color = #2f343f 95
 border_color = #000000 0
 
-panel_items = PTSBC
+panel_items = PTSC
 panel_size = 100% 36
 panel_position = bottom center horizontal
 panel_background_id = 1
@@ -787,19 +813,6 @@ systray_padding = 4 2 6
 systray_icon_size = 22
 systray_icon_theme = Papirus-Dark
 systray_sort = none
-
-battery_low_status = 15
-battery_low_cmd = notify-send "Bateria fraca" "Conecte o carregador."
-battery_full_cmd =
-bat1_font = DejaVu Sans Bold 8
-bat2_font = DejaVu Sans 7
-battery_font_color = #d3dae3 100
-bat1_format = %p
-bat2_format = %s
-battery_padding = 6 0
-battery_background_id = 0
-battery_hide = 101
-battery_lclick_command = xfce4-power-manager-settings
 
 time1_format = %H:%M
 time2_format = %d/%m/%Y
