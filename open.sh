@@ -384,7 +384,10 @@ XKBVARIANT=""
 XKBOPTIONS=""
 BACKSPACE="guess"
 EOF
-  ok "Localizacao pt-BR completa e teclado ABNT2 definidos"
+
+  # Regenera o menu dinamico do Debian (/var/lib/openbox/debian-menu.xml) em pt-BR
+  env LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en update-menus >> "$LOG_FILE" 2>&1 || true
+  ok "Localizacao pt-BR completa, menu Debian dinamico em pt-BR e teclado ABNT2 definidos"
 
   etapa "Aplicando tema Arc-Dark global (GTK2/3/4, Openbox, LightDM, Chromium)"
   local TEMA=""
@@ -628,73 +631,33 @@ EOF
   <keybind key="W-space"><action name="Execute"><command>menu-sistema</command></action></keybind>\
   <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/rc.xml"
 
-  # Menu padrao do Openbox traduzido para portugues (icones comentados como referencia)
+  # Menu original dinamico do Openbox (carrega /Debian em pt-BR automaticamente)
   cat > "$TMP/.config/openbox/menu.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
 
-<menu id="apps-editors-menu" label="Editores">
-  <!-- <item label="Nano" icon="/usr/share/icons/Papirus-Dark/24x24/apps/accessories-text-editor.svg"> -->
-  <item label="Nano">
-    <action name="Execute"><command>xfce4-terminal -e nano</command></action>
-  </item>
-</menu>
-
-<menu id="apps-net-menu" label="Internet">
-  <!-- <item label="Chromium" icon="/usr/share/icons/Papirus-Dark/24x24/apps/chromium.svg"> -->
-  <item label="Chromium">
-    <action name="Execute"><command>chromium</command></action>
-  </item>
-</menu>
-
-<menu id="apps-term-menu" label="Terminais">
-  <!-- <item label="Terminal XFCE" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-terminal.svg"> -->
-  <item label="Terminal XFCE">
-    <action name="Execute"><command>xfce4-terminal</command></action>
-  </item>
-</menu>
-
-<menu id="apps-fileman-menu" label="Gerenciadores de Arquivos">
-  <!-- <item label="Thunar" icon="/usr/share/icons/Papirus-Dark/24x24/apps/system-file-manager.svg"> -->
-  <item label="Thunar">
-    <action name="Execute"><command>thunar</command></action>
-  </item>
-  <!-- <item label="Xarchiver" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-file-archiver.svg"> -->
-  <item label="Xarchiver">
-    <action name="Execute"><command>xarchiver</command></action>
-  </item>
-</menu>
-
-<menu id="system-menu" label="Sistema">
-  <item label="Configurações do Openbox">
-    <action name="Execute"><command>obconf</command></action>
-  </item>
-  <item label="Papel de Parede">
-    <action name="Execute"><command>nitrogen</command></action>
-  </item>
-  <item label="Resolução de Vídeo">
-    <action name="Execute"><command>arandr</command></action>
-  </item>
-  <item label="Impressoras">
-    <action name="Execute"><command>system-config-printer</command></action>
-  </item>
-  <separator/>
-  <item label="Reconfigurar Openbox">
-    <action name="Reconfigure"/>
-  </item>
-</menu>
-
 <menu id="root-menu" label="Openbox 3">
-  <separator label="Aplicativos"/>
-  <menu id="apps-term-menu"/>
-  <menu id="apps-fileman-menu"/>
-  <menu id="apps-net-menu"/>
-  <menu id="apps-editors-menu"/>
-  <separator label="Sistema"/>
-  <menu id="system-menu"/>
-  <separator/>
+  <item label="Emulador de Terminal">
+    <action name="Execute"><execute>x-terminal-emulator</execute></action>
+  </item>
+  <item label="Navegador Web">
+    <action name="Execute"><execute>x-www-browser</execute></action>
+  </item>
+  <separator />
+  <!-- Carrega automaticamente todos os aplicativos instalados no Debian em pt-BR -->
+  <menu id="/Debian" />
+  <separator />
+  <menu id="client-list-menu" />
+  <separator />
+  <item label="Reconfigurar">
+    <action name="Reconfigure" />
+  </item>
+  <item label="Reiniciar Openbox">
+    <action name="Restart" />
+  </item>
+  <separator />
   <item label="Sair">
-    <action name="Exit"><prompt>yes</prompt></action>
+    <action name="Exit" />
   </item>
 </menu>
 
