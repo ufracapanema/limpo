@@ -27,7 +27,7 @@ LOG_FILE="/var/log/instalar-openbox.log"
 ETAPA_ATUAL=0
 ETAPA_TOTAL=14
 
-trap 'echo -e "\n${C_VERMELHO}${C_BOLD}✖ Erro na linha $LINENO.${C_RESET} Ultimas linhas do log (${LOG_FILE}):\n"; tail -n 15 "$LOG_FILE" >&2 2>/dev/null || true' ERR
+trap 'printf "\r\033[K"; echo -e "\n${C_VERMELHO}${C_BOLD}✖ Erro na linha $LINENO.${C_RESET} Ultimas linhas do log (${LOG_FILE}):\n"; tail -n 15 "$LOG_FILE" >&2 2>/dev/null || true' ERR
 
 banner() {
   clear 2>/dev/null || true
@@ -56,8 +56,35 @@ GPU_VENDORS=""
 VM_TYPE="none"
 PLYMOUTH_MODULES=()
 
+executar_apt() {
+  local desc="$1"; shift
+  local pct=0 msg_apt=""
+  local filled empty bar space
+
+  apt-get -o APT::Status-Fd=3 "$@" 3>&1 1>>"$LOG_FILE" 2>>"$LOG_FILE" | \
+  while IFS=: read -r status pkg percent detalhe; do
+    if [[ "$status" == "pmstatus" || "$status" == "dlstatus" ]]; then
+      pct="${percent%.*}"
+      [[ "$pct" =~ ^[0-9]+$ ]] || continue
+      (( pct > 100 )) && pct=100
+
+      filled=$(( pct / 5 ))
+      empty=$(( 20 - filled ))
+      printf -v bar "%${filled}s" ""; bar="${bar// /█}"
+      printf -v space "%${empty}s" ""; space="${space// /░}"
+
+      msg_apt="${detalhe:0:35}"
+      printf "\r  ${C_CIANO}[%s%s]${C_RESET} ${C_BOLD}%3d%%${C_RESET} ${C_DIM}%-35s${C_RESET}" \
+        "$bar" "$space" "$pct" "$msg_apt"
+    fi
+  done
+
+  printf "\r\033[K"
+  [[ -n "$desc" ]] && ok "$desc" || true
+}
+
 instalar() {
-  apt-get install -y --no-install-recommends "$@" >> "$LOG_FILE" 2>&1
+  executar_apt "" install -y --no-install-recommends "$@"
 }
 
 detectar_hardware() {
@@ -159,14 +186,33 @@ instalar_drivers_hardware() {
     esac
   fi
 
+  local total_pkgs=${#pkg_optional[@]}
+  local idx=0
+  local pct=0 filled empty bar space
+
   for p in "${pkg_optional[@]}"; do
-    instalar "$p" || aviso "Pacote opcional '$p' indisponivel (verifique repositorios non-free-firmware)."
+    idx=$((idx + 1))
+    pct=$(( idx * 100 / total_pkgs ))
+    filled=$(( pct / 5 ))
+    empty=$(( 20 - filled ))
+    printf -v bar "%${filled}s" ""; bar="${bar// /█}"
+    printf -v space "%${empty}s" ""; space="${space// /░}"
+
+    printf "\r  ${C_CIANO}[%s%s]${C_RESET} ${C_BOLD}%3d%%${C_RESET} ${C_DIM}Verificando %-24s${C_RESET}" \
+      "$bar" "$space" "$pct" "$p..."
+
+    if ! apt-get install -y --no-install-recommends "$p" >> "$LOG_FILE" 2>&1; then
+      printf "\r\033[K"
+      aviso "Pacote opcional '$p' indisponivel (verifique repositorios non-free-firmware)."
+    fi
   done
+
+  printf "\r\033[K"
   ok "Drivers e firmwares aplicados"
 }
 
 configurar_plymouth() {
-  instalar plymouth plymouth-themes initramfs-tools
+  executar_apt "Pacotes do Plymouth instalados" install -y --no-install-recommends plymouth plymouth-themes initramfs-tools
 
   for mod in "${PLYMOUTH_MODULES[@]}"; do
     if modinfo "$mod" >/dev/null 2>&1; then
@@ -221,9 +267,8 @@ main() {
     ETAPA_TOTAL=3
     banner
     etapa "Atualizando lista de pacotes"
-    apt-get update >> "$LOG_FILE" 2>&1
+    executar_apt "Repositorios atualizados" update
     instalar pciutils
-    ok "Lista atualizada"
 
     etapa "Detectando hardware de video"
     detectar_hardware
@@ -256,48 +301,48 @@ main() {
   info "Log detalhado: $LOG_FILE"
 
   etapa "Atualizando repositorios APT"
-  apt-get update >> "$LOG_FILE" 2>&1
-  ok "Repositorios atualizados"
+  executar_apt "Repositorios atualizados" update
 
   etapa "Instalando base grafica (Xorg + Mesa)"
-  instalar xserver-xorg-core xserver-xorg-input-libinput xinit x11-xserver-utils x11-utils \
+  executar_apt "Servidor grafico instalado" install -y --no-install-recommends \
+    xserver-xorg-core xserver-xorg-input-libinput xinit x11-xserver-utils x11-utils \
     libgl1-mesa-dri dbus-user-session dbus-x11 polkitd lxpolkit \
     ca-certificates xdg-utils xdg-user-dirs fonts-dejavu-core fonts-liberation \
     fonts-noto-color-emoji pciutils
-  ok "Servidor grafico instalado"
 
   etapa "Detectando hardware e instalando drivers"
   detectar_hardware
   instalar_drivers_hardware
 
   etapa "Instalando Openbox, tint2, jgmenu e LightDM"
-  instalar openbox obconf tint2 jgmenu nitrogen arandr lightdm lightdm-gtk-greeter
-  ok "Ambiente de janelas e login instalados"
+  executar_apt "Ambiente de janelas e login instalados" install -y --no-install-recommends \
+    openbox obconf tint2 jgmenu nitrogen arandr lightdm lightdm-gtk-greeter
 
   etapa "Instalando gerenciamento de rede e audio (PipeWire)"
-  instalar network-manager network-manager-applet nm-connection-editor wpasupplicant wireless-regdb \
+  executar_apt "Rede e audio instalados" install -y --no-install-recommends \
+    network-manager network-manager-applet nm-connection-editor wpasupplicant wireless-regdb \
     pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol pasystray
-  ok "Rede e audio instalados"
 
   etapa "Instalando suporte a impressoras (CUPS)"
-  apt-get install -y cups cups-client cups-filters system-config-printer cups-pk-helper \
-    printer-driver-all avahi-daemon ipp-usb >> "$LOG_FILE" 2>&1
-  ok "Suporte a impressao instalado"
+  executar_apt "Suporte a impressao instalado" install -y \
+    cups cups-client cups-filters system-config-printer cups-pk-helper \
+    printer-driver-all avahi-daemon ipp-usb
 
   etapa "Instalando aplicativos base e navegador Chromium"
-  instalar xfce4-power-manager upower lxtask \
+  executar_apt "Aplicativos e Chromium instalados" install -y --no-install-recommends \
+    xfce4-power-manager upower lxtask \
     xfce4-terminal thunar thunar-volman thunar-archive-plugin xarchiver unzip \
     gvfs gvfs-backends gvfs-fuse udisks2 tumbler chromium chromium-l10n chromium-sandbox
-  ok "Aplicativos e Chromium instalados"
 
   etapa "Instalando temas Orchis Dark e icones Papirus"
-  instalar orchis-gtk-theme papirus-icon-theme adwaita-icon-theme librsvg2-common \
+  executar_apt "Pacotes visuais instalados" install -y --no-install-recommends \
+    orchis-gtk-theme papirus-icon-theme adwaita-icon-theme librsvg2-common \
     gtk2-engines-murrine gnome-themes-extra dconf-cli dconf-gsettings-backend \
     gsettings-desktop-schemas
-  ok "Pacotes visuais instalados"
 
   etapa "Configurando idioma pt-BR e teclado ABNT2"
-  instalar locales console-setup keyboard-configuration
+  executar_apt "Pacotes de localizacao instalados" install -y --no-install-recommends \
+    locales console-setup keyboard-configuration
   sed -i 's/^# *pt_BR.UTF-8 UTF-8/pt_BR.UTF-8 UTF-8/' /etc/locale.gen
   grep -q '^pt_BR.UTF-8 UTF-8' /etc/locale.gen || echo 'pt_BR.UTF-8 UTF-8' >> /etc/locale.gen
   locale-gen >> "$LOG_FILE" 2>&1
