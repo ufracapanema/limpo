@@ -59,12 +59,13 @@ apt-get install -y --no-install-recommends \
     jgmenu \
     menu-xdg \
     desktop-file-utils \
+    xdg-user-dirs \
     lightdm \
     lightdm-gtk-greeter \
     accountsservice \
     lxrandr
 
-printf "=== [5/7] Instalando rede, navegador, temas e utilitários ===\n"
+printf "=== [5/7] Instalando rede, navegador, temas e suporte completo a ícones SVG ===\n"
 apt-get install -y --no-install-recommends \
     network-manager \
     network-manager-gnome \
@@ -80,6 +81,9 @@ apt-get install -y --no-install-recommends \
     fonts-dejavu-core \
     orchis-gtk-theme \
     papirus-icon-theme \
+    hicolor-icon-theme \
+    adwaita-icon-theme \
+    librsvg2-common \
     gtk2-engines-murrine
 
 if [ -f /etc/NetworkManager/NetworkManager.conf ]; then
@@ -104,7 +108,7 @@ EOF
 systemctl enable NetworkManager
 systemctl enable lightdm
 
-printf "=== [6/7] Configurando ambiente gráfico e temas do usuário ===\n"
+printf "=== [6/7] Configurando ambiente gráfico, pastas e temas do usuário ===\n"
 USUARIO=$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd)
 
 if [ -n "$USUARIO" ]; then
@@ -114,12 +118,17 @@ if [ -n "$USUARIO" ]; then
     mkdir -p "$HOME_DIR/.config/jgmenu"
     mkdir -p "$HOME_DIR/.config/gtk-3.0"
     mkdir -p "$HOME_DIR/.config/gtk-4.0"
+    mkdir -p "$HOME_DIR/.local/share/applications"
+
+    # Cria as pastas padrão do usuário (Downloads, Documentos, Imagens, etc.) em pt_BR
+    su - "$USUARIO" -c "LANG=pt_BR.UTF-8 xdg-user-dirs-update --force" || true
 
     # Tema GTK 3 e GTK 4 padrão (Orchis-Dark + Papirus-Dark)
     cat << 'EOF' > "$HOME_DIR/.config/gtk-3.0/settings.ini"
 [Settings]
 gtk-theme-name=Orchis-Dark
 gtk-icon-theme-name=Papirus-Dark
+gtk-fallback-icon-theme=Papirus
 gtk-font-name=DejaVu Sans 10
 gtk-cursor-theme-name=Adwaita
 gtk-application-prefer-dark-theme=1
@@ -130,6 +139,7 @@ EOF
     cat << 'EOF' > "$HOME_DIR/.gtkrc-2.0"
 gtk-theme-name="Orchis-Dark"
 gtk-icon-theme-name="Papirus-Dark"
+gtk-fallback-icon-theme="Papirus"
 gtk-font-name="DejaVu Sans 10"
 EOF
 
@@ -203,15 +213,29 @@ EOF
 </openbox_menu>
 EOF
 
+    # Oculta itens duplicados/indesejados nos menus XDG (jgmenu, Preferências da Área de Trabalho e Rede duplicada)
+    for app in jgmenu.desktop pcmanfm-desktop-pref.desktop nm-connection-editor.desktop; do
+        if [ -f "/usr/share/applications/$app" ]; then
+            cp "/usr/share/applications/$app" "$HOME_DIR/.local/share/applications/$app"
+            if grep -q "^NoDisplay=" "$HOME_DIR/.local/share/applications/$app"; then
+                sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$HOME_DIR/.local/share/applications/$app"
+            else
+                echo "NoDisplay=true" >> "$HOME_DIR/.local/share/applications/$app"
+            fi
+        fi
+    done
+
     # Configuração do jgmenu:
-    # - position_mode = pointer evita desalinhamento ao mudar a resolução da tela
-    # - csv_cmd = apps lista todos os programas instalados no sistema (.desktop)
+    # - position_mode = fixed + menu_valign = bottom + menu_halign = left: preso no canto inferior esquerdo
+    # - stay_alive = 0: recalcula a resolução da tela a cada abertura sem desalinhar
     cat << 'EOF' > "$HOME_DIR/.config/jgmenu/jgmenurc"
 stay_alive          = 0
 tint2_look          = 0
-position_mode       = pointer
-edge_snap_x         = 8
-edge_snap_y         = 36
+position_mode       = fixed
+menu_margin_x       = 0
+menu_margin_y       = 34
+menu_valign         = bottom
+menu_halign         = left
 terminal_exec       = lxterminal
 terminal_args       = -e
 monitor             = 0
@@ -236,7 +260,7 @@ color_sep_fg        = #383838 100
 csv_cmd             = apps
 EOF
 
-    # Atalhos principais fixos no topo do jgmenu + separador antes dos aplicativos do sistema
+    # Atalhos principais fixos no topo do jgmenu
     cat << 'EOF' > "$HOME_DIR/.config/jgmenu/prepend.csv"
 Terminal,lxterminal,utilities-terminal
 Navegador Web,chromium,chromium
@@ -255,7 +279,7 @@ Reiniciar,systemctl reboot,system-reboot
 Desligar,systemctl poweroff,system-shutdown
 EOF
 
-    # Painel Tint2 com botão de Menu funcional
+    # Painel Tint2 moderno: botão de Menu preso no canto esquerdo + barra de tarefas apenas com ícones
     cat << 'EOF' > "$HOME_DIR/.config/tint2/tint2rc"
 # Backgrounds
 rounded = 0
@@ -275,35 +299,35 @@ border_color = #000000 0
 
 # Panel
 panel_items = P:TSC
-panel_size = 100% 32
+panel_size = 100% 34
 panel_margin = 0 0
-panel_padding = 6 4 6
+panel_padding = 0 0 4
 panel_background_id = 1
 panel_position = bottom center horizontal
 panel_layer = top
 panel_monitor = all
 
-# Botão de Menu
+# Botão de Menu (encostado no canto esquerdo, alinhado com o jgmenu)
 button = new
 button_text = ☰ Menu
 button_tooltip = Abrir menu de aplicativos
 button_font = DejaVu Sans Bold 10
 button_font_color = #ffffff 100
 button_background_id = 3
-button_padding = 8 2
+button_padding = 12 4
 button_lclick_command = jgmenu_run
 
-# Taskbar
+# Taskbar (apenas ícones das janelas abertas)
 taskbar_mode = single_desktop
 taskbar_padding = 4 2 4
 taskbar_background_id = 0
 taskbar_active_background_id = 2
 task_icon = 1
-task_text = 1
-task_maximum_size = 180 30
-task_font = DejaVu Sans 9
-task_font_color = #dddddd 100
-task_active_font_color = #ffffff 100
+task_text = 0
+task_centered = 1
+task_maximum_size = 38 30
+task_padding = 6 4 6
+task_tooltip = 1
 
 # System Tray
 systray_padding = 4 2 6
@@ -316,15 +340,18 @@ time2_format = %d/%m/%Y
 time1_font = DejaVu Sans Bold 9
 time2_font = DejaVu Sans 8
 clock_font_color = #ffffff 100
-clock_padding = 6 2
+clock_padding = 8 2
 clock_background_id = 0
 EOF
 
-    # Atualiza cache de ícones e arquivos .desktop
+    # Atualiza banco de aplicativos e caches de ícones SVG/PNG
     update-desktop-database /usr/share/applications 2>/dev/null || true
+    su - "$USUARIO" -c "update-desktop-database ~/.local/share/applications" 2>/dev/null || true
     gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark 2>/dev/null || true
+    gtk-update-icon-cache -f /usr/share/icons/Papirus 2>/dev/null || true
+    gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
 
-    chown -R "$USUARIO":"$USUARIO" "$HOME_DIR/.config" "$HOME_DIR/.gtkrc-2.0" "$HOME_DIR/.profile"
+    chown -R "$USUARIO":"$USUARIO" "$HOME_DIR/.config" "$HOME_DIR/.local" "$HOME_DIR/.gtkrc-2.0" "$HOME_DIR/.profile"
     printf "=== Perfil configurado com sucesso para: %s ===\n" "$USUARIO"
 fi
 
