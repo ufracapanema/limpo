@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Debian 13 (Trixie) minimo: Openbox + tint2 + jgmenu
-# pt-BR, Orchis escuro, Papirus escuro, deteccao automatica de hardware/VM
+# pt-BR completo, Orchis escuro, Papirus escuro, deteccao automatica de hardware/VM
 #
 # Uso via curl (usuario comum com sudo):
 #   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash
@@ -117,6 +117,7 @@ detectar_hardware() {
 instalar_drivers_hardware() {
   local pkg_optional=()
 
+  # Microcodigo da CPU (apenas em hardware fisico)
   if [[ "$VM_TYPE" == "none" ]]; then
     if [[ "$CPU_VENDOR" == "intel" ]]; then
       pkg_optional+=(intel-microcode)
@@ -127,9 +128,11 @@ instalar_drivers_hardware() {
     fi
   fi
 
+  # Firmwares gerais de rede e sistema
   pkg_optional+=(firmware-linux-free firmware-misc-nonfree firmware-iwlwifi \
                  firmware-realtek firmware-atheros firmware-brcm80211)
 
+  # Drivers de Video
   if [[ " $GPU_VENDORS " == *" intel "* ]]; then
     PLYMOUTH_MODULES+=(i915)
     local cpu_model
@@ -161,6 +164,7 @@ instalar_drivers_hardware() {
     fi
   fi
 
+  # Integracao para Maquinas Virtuais
   if [[ "$VM_TYPE" != "none" ]]; then
     info "Integracao de Maquina Virtual ($VM_TYPE)"
     case "$VM_TYPE" in
@@ -257,6 +261,7 @@ main() {
   : > "$LOG_FILE"
   export DEBIAN_FRONTEND=noninteractive
 
+  # Modo isolado: apenas Plymouth
   if [[ "${1:-}" == --plymouth ]]; then
     ETAPA_TOTAL=3
     banner
@@ -334,13 +339,22 @@ main() {
     gtk2-engines-murrine gnome-themes-extra dconf-cli dconf-gsettings-backend \
     gsettings-desktop-schemas
 
-  etapa "Configurando idioma pt-BR e teclado ABNT2"
+  etapa "Configurando idioma pt-BR completo e teclado ABNT2"
   executar_apt "Pacotes de localizacao instalados" install -y --no-install-recommends \
-    locales console-setup keyboard-configuration
+    locales locales-all task-portuguese task-brazilian-portuguese \
+    hunspell-pt-br console-setup keyboard-configuration
   sed -i 's/^# *pt_BR.UTF-8 UTF-8/pt_BR.UTF-8 UTF-8/' /etc/locale.gen
   grep -q '^pt_BR.UTF-8 UTF-8' /etc/locale.gen || echo 'pt_BR.UTF-8 UTF-8' >> /etc/locale.gen
   locale-gen >> "$LOG_FILE" 2>&1
-  update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en
+  update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en LC_MESSAGES=pt_BR.UTF-8
+
+  cat > /etc/profile.d/99-locale-ptbr.sh <<'EOF'
+export LANG=pt_BR.UTF-8
+export LANGUAGE=pt_BR:pt:en
+export LC_MESSAGES=pt_BR.UTF-8
+EOF
+  chmod 644 /etc/profile.d/99-locale-ptbr.sh
+
   cat > /etc/default/keyboard <<'EOF'
 XKBMODEL="abnt2"
 XKBLAYOUT="br"
@@ -348,7 +362,7 @@ XKBVARIANT=""
 XKBOPTIONS=""
 BACKSPACE="guess"
 EOF
-  ok "Localizacao pt-BR e teclado ABNT2 definidos"
+  ok "Localizacao pt-BR completa e teclado ABNT2 definidos"
 
   etapa "Aplicando tema escuro global (GTK2/3/4, dconf, LightDM, Chromium)"
   local TEMA=""
@@ -405,48 +419,53 @@ icon-theme-name=$ICONES
 background=#1e1e1e
 EOF
 
+  # Tema Openbox escuro com bordas finas (1px)
   mkdir -p /usr/share/themes/Openbox-Escuro/openbox-3
   cat > /usr/share/themes/Openbox-Escuro/openbox-3/themerc <<'EOF'
 border.width: 1
-padding.width: 6
-padding.height: 4
+padding.width: 4
+padding.height: 2
 window.handle.width: 0
-window.active.border.color: #3c3c3c
-window.inactive.border.color: #2c2c2c
+window.client.padding.width: 0
+window.client.padding.height: 0
+window.active.border.color: #2c2c2c
+window.inactive.border.color: #1e1e1e
+window.active.client.color: #212121
+window.inactive.client.color: #212121
 window.active.title.bg: flat solid
 window.active.title.bg.color: #212121
 window.inactive.title.bg: flat solid
-window.inactive.title.bg.color: #2c2c2c
+window.inactive.title.bg.color: #1e1e1e
 window.active.label.bg: parentrelative
 window.inactive.label.bg: parentrelative
 window.active.label.text.color: #eeeeee
-window.inactive.label.text.color: #888888
+window.inactive.label.text.color: #777777
 window.label.text.justify: center
 window.active.button.*.bg: parentrelative
 window.inactive.button.*.bg: parentrelative
-window.active.button.*.image.color: #dddddd
-window.inactive.button.*.image.color: #777777
+window.active.button.*.image.color: #cccccc
+window.inactive.button.*.image.color: #666666
 menu.border.width: 1
-menu.border.color: #3c3c3c
+menu.border.color: #333333
 menu.title.bg: flat solid
 menu.title.bg.color: #212121
 menu.title.text.color: #3281ea
 menu.items.bg: flat solid
-menu.items.bg.color: #2c2c2c
+menu.items.bg.color: #252525
 menu.items.text.color: #eeeeee
 menu.items.disabled.text.color: #777777
 menu.items.active.bg: flat solid
 menu.items.active.bg.color: #3281ea
 menu.items.active.text.color: #ffffff
-menu.separator.color: #444444
+menu.separator.color: #383838
 osd.border.width: 1
-osd.border.color: #3c3c3c
+osd.border.color: #333333
 osd.bg: flat solid
-osd.bg.color: #2c2c2c
+osd.bg.color: #252525
 osd.label.bg: parentrelative
 osd.label.text.color: #eeeeee
 EOF
-  ok "Tema $TEMA, icones $ICONES e lista de usuarios no LightDM aplicados"
+  ok "Tema $TEMA, icones $ICONES, bordas escuras finas e LightDM aplicados"
 
   etapa "Configurando ambiente do usuario ($USUARIO)"
   # Wrapper robusto para o jgmenu abrir sempre que clicado
@@ -463,7 +482,7 @@ EOF
   # Script auxiliar para criar nova pasta na Area de Trabalho via menu do desktop
   cat > /usr/local/bin/nova-pasta-desktop <<'EOF'
 #!/bin/sh
-DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Área de Trabalho")"
 mkdir -p "$DIR"
 BASE="$DIR/Nova Pasta"
 DEST="$BASE"
@@ -484,7 +503,14 @@ EOF
   echo "$GTK_INI" > "$TMP/.config/gtk-4.0/settings.ini"
   echo "$GTK2_RC" > "$TMP/.gtkrc-2.0"
 
-  # Configuracao do volumeicon (clique esquerdo = apenas slider, clique direito/meio = mudo/mixer)
+  # Variaveis de idioma nativas da sessao Openbox
+  cat > "$TMP/.config/openbox/environment" <<'EOF'
+export LANG=pt_BR.UTF-8
+export LANGUAGE=pt_BR:pt:en
+export LC_MESSAGES=pt_BR.UTF-8
+EOF
+
+  # Configuracao do volumeicon (clique esquerdo = slider vertical, clique mixer = pavucontrol)
   cat > "$TMP/.config/volumeicon/volumeicon" <<'EOF'
 [StatusIcon]
 stepsize=5
@@ -497,15 +523,21 @@ hotkey_mute=XF86AudioMute
 use_gtk_theme=true
 EOF
 
+  # Aplicacao garantida do tema Openbox-Escuro e atalhos no rc.xml
   cp /etc/xdg/openbox/rc.xml "$TMP/.config/openbox/rc.xml"
-  sed -i '/<theme>/,/<\/theme>/ s|<name>[^<]*</name>|<name>Openbox-Escuro</name>|' "$TMP/.config/openbox/rc.xml"
+  awk '
+    /<theme>/ { in_theme=1 }
+    in_theme && /<name>/ { sub(/<name>[^<]*<\/name>/, "<name>Openbox-Escuro</name>"); in_theme=0 }
+    { print }
+  ' "$TMP/.config/openbox/rc.xml" > "$TMP/.config/openbox/rc.xml.tmp" && mv "$TMP/.config/openbox/rc.xml.tmp" "$TMP/.config/openbox/rc.xml"
+
   sed -i '/<\/keyboard>/i\
   <keybind key="W-t"><action name="Execute"><command>xfce4-terminal</command></action></keybind>\
   <keybind key="W-e"><action name="Execute"><command>thunar</command></action></keybind>\
   <keybind key="W-space"><action name="Execute"><command>menu-sistema</command></action></keybind>\
   <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/rc.xml"
 
-  # Menu do botao direito no desktop estilo LXDE (enxuto: pasta, papel de parede, resolucao)
+  # Menu do botao direito no desktop estilo LXDE
   cat > "$TMP/.config/openbox/menu.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
@@ -599,7 +631,7 @@ border_width = 0
 background_color = #1e1e1e 95
 border_color = #000000 0
 
-# fundo 2: botao Debian (transparente com leve destaque)
+# fundo 2: botao Debian
 rounded = 6
 border_width = 0
 background_color = #ffffff 8
@@ -665,7 +697,7 @@ EOF
     install -o "$USUARIO" -g "$GRUPO" -m 644 "$f" "$dest"
   done < <(find "$TMP" -type f -print0)
   rm -rf "$TMP"
-  runuser -u "$USUARIO" -- env LANG=pt_BR.UTF-8 xdg-user-dirs-update >> "$LOG_FILE" 2>&1 || true
+  runuser -u "$USUARIO" -- env LANG=pt_BR.UTF-8 LC_MESSAGES=pt_BR.UTF-8 xdg-user-dirs-update --force >> "$LOG_FILE" 2>&1 || true
 
   for g in audio video netdev lpadmin plugdev render; do
     getent group "$g" >/dev/null && usermod -aG "$g" "$USUARIO"
