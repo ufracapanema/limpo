@@ -12,11 +12,43 @@
 #   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash -s -- --plymouth
 
 set -euo pipefail
-trap 'echo -e "\n[ERRO] Falhou na linha $LINENO. Copie as mensagens acima para analisar." >&2' ERR
 
-msg()   { echo -e "\n\033[1;34m==> $*\033[0m"; }
-aviso() { echo -e "\033[1;33m[AVISO] $*\033[0m"; }
-erro()  { echo -e "\033[1;31m[ERRO] $*\033[0m" >&2; exit 1; }
+# Cores e estilos ANSI
+C_RESET='\033[0m'
+C_BOLD='\033[1m'
+C_DIM='\033[2m'
+C_AZUL='\033[38;5;39m'
+C_CIANO='\033[38;5;45m'
+C_VERDE='\033[38;5;82m'
+C_AMARELO='\033[38;5;220m'
+C_VERMELHO='\033[38;5;196m'
+
+LOG_FILE="/var/log/instalar-openbox.log"
+ETAPA_ATUAL=0
+ETAPA_TOTAL=14
+
+trap 'echo -e "\n${C_VERMELHO}${C_BOLD}✖ Erro na linha $LINENO.${C_RESET} Ultimas linhas do log (${LOG_FILE}):\n"; tail -n 15 "$LOG_FILE" >&2 2>/dev/null || true' ERR
+
+banner() {
+  clear 2>/dev/null || true
+  echo -e "${C_AZUL}${C_BOLD}"
+  echo "  ╭──────────────────────────────────────────────────────╮"
+  echo "  │       DEBIAN 13 (TRIXIE) • OPENBOX MINIMAL           │"
+  echo "  │   Orchis Dark • Papirus • Deteccao Automatica HW     │"
+  echo "  ╰──────────────────────────────────────────────────────╯"
+  echo -e "${C_RESET}"
+}
+
+etapa() {
+  ETAPA_ATUAL=$((ETAPA_ATUAL + 1))
+  echo -e "\n${C_AZUL}${C_BOLD}[${ETAPA_ATUAL}/${ETAPA_TOTAL}]${C_RESET} ${C_BOLD}$*${C_RESET}"
+  echo "=== [$(date +%H:%M:%S)] $* ===" >> "$LOG_FILE"
+}
+
+ok()    { echo -e "  ${C_VERDE}✔${C_RESET} $*"; }
+info()  { echo -e "  ${C_CIANO}•${C_RESET} ${C_DIM}$*${C_RESET}"; }
+aviso() { echo -e "  ${C_AMARELO}▲${C_RESET} ${C_AMARELO}$*${C_RESET}"; }
+erro()  { echo -e "\n  ${C_VERMELHO}${C_BOLD}✖ [ERRO]${C_RESET} $*\n" >&2; exit 1; }
 
 # Variaveis globais de hardware
 CPU_VENDOR="desconhecido"
@@ -25,12 +57,10 @@ VM_TYPE="none"
 PLYMOUTH_MODULES=()
 
 instalar() {
-  apt-get install -y --no-install-recommends "$@"
+  apt-get install -y --no-install-recommends "$@" >> "$LOG_FILE" 2>&1
 }
 
 detectar_hardware() {
-  msg "Detectando processador, placa de video e virtualizacao"
-
   if command -v systemd-detect-virt >/dev/null; then
     VM_TYPE="$(systemd-detect-virt 2>/dev/null || echo "none")"
   fi
@@ -54,19 +84,20 @@ detectar_hardware() {
   echo "$vga_info" | grep -qiE 'virtio|red hat|qemu|bochs|qxl|1af4:|1b36:' && GPU_VENDORS="$GPU_VENDORS qemu"
   GPU_VENDORS="$(echo "$GPU_VENDORS" | xargs)"
 
-  echo "    CPU: $CPU_VENDOR | Video: ${GPU_VENDORS:-generico} | VM: $VM_TYPE"
+  info "CPU: ${CPU_VENDOR} | Video: ${GPU_VENDORS:-generico} | VM: ${VM_TYPE}"
 }
 
 instalar_drivers_hardware() {
-  msg "Instalando microcodigo, firmwares e drivers de video adequados"
   local pkg_optional=()
 
   # Microcodigo da CPU (apenas em hardware fisico)
   if [[ "$VM_TYPE" == "none" ]]; then
     if [[ "$CPU_VENDOR" == "intel" ]]; then
       pkg_optional+=(intel-microcode)
+      info "Microcodigo Intel selecionado"
     elif [[ "$CPU_VENDOR" == "amd" ]]; then
       pkg_optional+=(amd64-microcode)
+      info "Microcodigo AMD selecionado"
     fi
   fi
 
@@ -76,29 +107,27 @@ instalar_drivers_hardware() {
 
   # Drivers de Video
   if [[ " $GPU_VENDORS " == *" intel "* ]]; then
-    msg "Configurando video Intel"
     PLYMOUTH_MODULES+=(i915)
     local cpu_model
     cpu_model="$(awk -F: '/^model[[:space:]]*:/ {gsub(/ /,"",$2); print $2; exit}' /proc/cpuinfo || echo 0)"
     if [[ "$cpu_model" -gt 0 && "$cpu_model" -lt 60 ]]; then
-      echo "    -> Intel antigo (2a/3a geracao detectada): usando i965-va-driver"
+      info "Video Intel antigo (2a/3a geracao): i965-va-driver"
       pkg_optional+=(i965-va-driver)
     else
-      echo "    -> Intel moderno (Broadwell+): usando intel-media-va-driver"
+      info "Video Intel moderno (Broadwell+): intel-media-va-driver"
       pkg_optional+=(intel-media-va-driver intel-gpu-tools)
     fi
   fi
 
   if [[ " $GPU_VENDORS " == *" amd "* ]]; then
-    msg "Configurando video AMD"
+    info "Video AMD: firmware-amd-graphics + Mesa Vulkan/VA-API"
     PLYMOUTH_MODULES+=(amdgpu radeon)
     pkg_optional+=(firmware-amd-graphics libglx-mesa0 mesa-vulkan-drivers mesa-va-drivers mesa-vdpau-drivers)
   fi
 
   if [[ " $GPU_VENDORS " == *" nvidia "* ]]; then
-    msg "Configurando video NVIDIA"
     if apt-cache policy nvidia-driver 2>/dev/null | grep -q 'Candidate: [0-9]'; then
-      echo "    -> Repositorio non-free detectado: instalando nvidia-driver proprietario"
+      info "Video NVIDIA: driver proprietario (non-free ativo)"
       PLYMOUTH_MODULES+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)
       pkg_optional+=(nvidia-driver firmware-misc-nonfree)
     else
@@ -110,7 +139,7 @@ instalar_drivers_hardware() {
 
   # Integracao para Maquinas Virtuais
   if [[ "$VM_TYPE" != "none" ]]; then
-    msg "Configurando integracao de Maquina Virtual ($VM_TYPE)"
+    info "Integracao de Maquina Virtual ($VM_TYPE)"
     case "$VM_TYPE" in
       kvm|qemu)
         PLYMOUTH_MODULES+=(virtio_gpu qxl bochs)
@@ -131,12 +160,12 @@ instalar_drivers_hardware() {
   fi
 
   for p in "${pkg_optional[@]}"; do
-    instalar "$p" || aviso "Nao foi possivel instalar '$p' (verifique se 'contrib non-free non-free-firmware' estao ativos no /etc/apt/sources.list)."
+    instalar "$p" || aviso "Pacote opcional '$p' indisponivel (verifique repositorios non-free-firmware)."
   done
+  ok "Drivers e firmwares aplicados"
 }
 
 configurar_plymouth() {
-  msg "Tela de inicializacao (Plymouth, tema bgrt)"
   instalar plymouth plymouth-themes initramfs-tools
 
   for mod in "${PLYMOUTH_MODULES[@]}"; do
@@ -162,7 +191,7 @@ GRUB_TIMEOUT_STYLE=hidden
 GRUB_GFXMODE=auto
 GRUB_GFXPAYLOAD_LINUX=keep
 EOF
-    update-grub
+    update-grub >> "$LOG_FILE" 2>&1
   else
     aviso "GRUB nao encontrado. Adicione 'quiet splash' ao seu bootloader manualmente."
   fi
@@ -170,10 +199,12 @@ EOF
   local tema=bgrt
   if [[ ! -f /usr/share/plymouth/themes/bgrt/bgrt.plymouth ]]; then
     tema=spinner
-    aviso "Tema bgrt nao encontrado, usando o spinner."
+    aviso "Tema bgrt nao encontrado, usando spinner."
   fi
-  plymouth-set-default-theme "$tema"
-  update-initramfs -u -k all
+  plymouth-set-default-theme "$tema" >> "$LOG_FILE" 2>&1
+  info "Atualizando initramfs (pode levar alguns segundos)..."
+  update-initramfs -u -k all >> "$LOG_FILE" 2>&1
+  ok "Plymouth configurado (tema: $tema)"
 }
 
 main() {
@@ -182,12 +213,19 @@ main() {
   . /etc/os-release
   [[ "${ID:-}" == debian && "${VERSION_ID:-}" == 13 ]] || erro "Este script foi feito para o Debian 13."
 
+  : > "$LOG_FILE"
   export DEBIAN_FRONTEND=noninteractive
 
   # Modo isolado: apenas Plymouth
   if [[ "${1:-}" == --plymouth ]]; then
-    apt-get update
+    ETAPA_TOTAL=3
+    banner
+    etapa "Atualizando lista de pacotes"
+    apt-get update >> "$LOG_FILE" 2>&1
     instalar pciutils
+    ok "Lista atualizada"
+
+    etapa "Detectando hardware de video"
     detectar_hardware
     [[ " $GPU_VENDORS " == *" intel "* ]] && PLYMOUTH_MODULES+=(i915)
     [[ " $GPU_VENDORS " == *" amd "* ]] && PLYMOUTH_MODULES+=(amdgpu radeon)
@@ -195,8 +233,12 @@ main() {
     [[ "$VM_TYPE" == "kvm" || "$VM_TYPE" == "qemu" ]] && PLYMOUTH_MODULES+=(virtio_gpu qxl)
     [[ "$VM_TYPE" == "vmware" ]] && PLYMOUTH_MODULES+=(vmwgfx)
     [[ "$VM_TYPE" == "oracle" || "$VM_TYPE" == "virtualbox" ]] && PLYMOUTH_MODULES+=(vboxvideo)
+    ok "Modulos identificados"
+
+    etapa "Configurando tela de inicializacao (Plymouth)"
     configurar_plymouth
-    msg "Pronto! Reinicie o computador com:  systemctl reboot"
+
+    echo -e "\n${C_VERDE}${C_BOLD}  ✔ Concluido! Reinicie com: systemctl reboot${C_RESET}\n"
     exit 0
   fi
 
@@ -209,51 +251,56 @@ main() {
   GRUPO="$(id -gn "$USUARIO")"
   DATA="$(date +%Y%m%d-%H%M%S)"
 
-  msg "Atualizando a lista de pacotes"
-  apt-get update
+  banner
+  info "Usuario alvo: ${C_BOLD}$USUARIO${C_RESET} ($CASA)"
+  info "Log detalhado: $LOG_FILE"
 
-  msg "Base grafica generica (Xorg + Mesa)"
+  etapa "Atualizando repositorios APT"
+  apt-get update >> "$LOG_FILE" 2>&1
+  ok "Repositorios atualizados"
+
+  etapa "Instalando base grafica (Xorg + Mesa)"
   instalar xserver-xorg-core xserver-xorg-input-libinput xinit x11-xserver-utils x11-utils \
     libgl1-mesa-dri dbus-user-session dbus-x11 polkitd lxpolkit \
     ca-certificates xdg-utils xdg-user-dirs fonts-dejavu-core fonts-liberation \
     fonts-noto-color-emoji pciutils
+  ok "Servidor grafico instalado"
 
+  etapa "Detectando hardware e instalando drivers"
   detectar_hardware
   instalar_drivers_hardware
 
-  msg "Openbox, barra, menu e papel de parede"
-  instalar openbox obconf tint2 jgmenu nitrogen arandr
+  etapa "Instalando Openbox, tint2, jgmenu e LightDM"
+  instalar openbox obconf tint2 jgmenu nitrogen arandr lightdm lightdm-gtk-greeter
+  ok "Ambiente de janelas e login instalados"
 
-  msg "Tela de login"
-  instalar lightdm lightdm-gtk-greeter
+  etapa "Instalando gerenciamento de rede e audio (PipeWire)"
+  instalar network-manager network-manager-applet nm-connection-editor wpasupplicant wireless-regdb \
+    pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol pasystray
+  ok "Rede e audio instalados"
 
-  msg "Rede"
-  instalar network-manager network-manager-applet nm-connection-editor wpasupplicant wireless-regdb
-
-  msg "Audio"
-  instalar pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol pasystray
-
-  msg "Impressoras"
+  etapa "Instalando suporte a impressoras (CUPS)"
   apt-get install -y cups cups-client cups-filters system-config-printer cups-pk-helper \
-    printer-driver-all avahi-daemon ipp-usb
+    printer-driver-all avahi-daemon ipp-usb >> "$LOG_FILE" 2>&1
+  ok "Suporte a impressao instalado"
 
-  msg "Energia e gerenciador de tarefas"
-  instalar xfce4-power-manager upower lxtask
-
-  msg "Terminal, arquivos e Chromium"
-  instalar xfce4-terminal thunar thunar-volman thunar-archive-plugin xarchiver unzip \
+  etapa "Instalando aplicativos base e navegador Chromium"
+  instalar xfce4-power-manager upower lxtask \
+    xfce4-terminal thunar thunar-volman thunar-archive-plugin xarchiver unzip \
     gvfs gvfs-backends gvfs-fuse udisks2 tumbler chromium chromium-l10n chromium-sandbox
+  ok "Aplicativos e Chromium instalados"
 
-  msg "Temas e icones"
+  etapa "Instalando temas Orchis Dark e icones Papirus"
   instalar orchis-gtk-theme papirus-icon-theme adwaita-icon-theme librsvg2-common \
     gtk2-engines-murrine gnome-themes-extra dconf-cli dconf-gsettings-backend \
     gsettings-desktop-schemas
+  ok "Pacotes visuais instalados"
 
-  msg "Idioma pt-BR e teclado ABNT2"
+  etapa "Configurando idioma pt-BR e teclado ABNT2"
   instalar locales console-setup keyboard-configuration
   sed -i 's/^# *pt_BR.UTF-8 UTF-8/pt_BR.UTF-8 UTF-8/' /etc/locale.gen
   grep -q '^pt_BR.UTF-8 UTF-8' /etc/locale.gen || echo 'pt_BR.UTF-8 UTF-8' >> /etc/locale.gen
-  locale-gen
+  locale-gen >> "$LOG_FILE" 2>&1
   update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en
   cat > /etc/default/keyboard <<'EOF'
 XKBMODEL="abnt2"
@@ -262,8 +309,9 @@ XKBVARIANT=""
 XKBOPTIONS=""
 BACKSPACE="guess"
 EOF
+  ok "Localizacao pt-BR e teclado ABNT2 definidos"
 
-  msg "Definindo o tema escuro em todo o sistema"
+  etapa "Aplicando tema escuro global (GTK2/3/4, dconf, LightDM, Chromium)"
   local TEMA=""
   for t in Orchis-Dark Orchis-Dark-Compact; do
     [[ -d "/usr/share/themes/$t/gtk-3.0" ]] && { TEMA="$t"; break; }
@@ -353,15 +401,15 @@ osd.bg.color: #2c2c2c
 osd.label.bg: parentrelative
 osd.label.text.color: #eeeeee
 EOF
+  ok "Tema $TEMA e icones $ICONES aplicados"
 
-  msg "Criando atalhos do menu"
+  etapa "Configurando ambiente do usuario ($USUARIO)"
   cat > /usr/local/bin/menu-sistema <<'EOF'
 #!/bin/sh
 exec jgmenu --csv-file="$HOME/.config/jgmenu/menu.csv"
 EOF
   chmod 755 /usr/local/bin/menu-sistema
 
-  msg "Configurando o usuario $USUARIO"
   local TMP
   TMP="$(mktemp -d)"
   mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,gtk-3.0,gtk-4.0}
@@ -543,35 +591,43 @@ EOF
     install -o "$USUARIO" -g "$GRUPO" -m 644 "$f" "$dest"
   done < <(find "$TMP" -type f -print0)
   rm -rf "$TMP"
-  runuser -u "$USUARIO" -- env LANG=pt_BR.UTF-8 xdg-user-dirs-update || true
+  runuser -u "$USUARIO" -- env LANG=pt_BR.UTF-8 xdg-user-dirs-update >> "$LOG_FILE" 2>&1 || true
 
   for g in audio video netdev lpadmin plugdev render; do
     getent group "$g" >/dev/null && usermod -aG "$g" "$USUARIO"
   done
+  ok "Arquivos do Openbox, tint2 e jgmenu gravados"
 
+  etapa "Configurando tela de boot (Plymouth)"
   configurar_plymouth
 
-  msg "Ativando os servicos"
-  systemctl enable NetworkManager lightdm cups avahi-daemon
-  [[ "$VM_TYPE" == "kvm" || "$VM_TYPE" == "qemu" ]] && systemctl enable qemu-guest-agent 2>/dev/null || true
-  [[ "$VM_TYPE" == "vmware" ]] && systemctl enable open-vm-tools 2>/dev/null || true
-  systemctl set-default graphical.target
+  etapa "Ativando servicos do sistema"
+  systemctl enable NetworkManager lightdm cups avahi-daemon >> "$LOG_FILE" 2>&1
+  [[ "$VM_TYPE" == "kvm" || "$VM_TYPE" == "qemu" ]] && systemctl enable qemu-guest-agent >> "$LOG_FILE" 2>&1 || true
+  [[ "$VM_TYPE" == "vmware" ]] && systemctl enable open-vm-tools >> "$LOG_FILE" 2>&1 || true
+  systemctl set-default graphical.target >> "$LOG_FILE" 2>&1
   echo /usr/sbin/lightdm > /etc/X11/default-display-manager
+  ok "LightDM, NetworkManager e servicos ativados"
 
+  etapa "Finalizando rede e limpando cache"
   local IFACES=/etc/network/interfaces
   if [[ -f $IFACES ]]; then
     if grep -Eqs '^\s*iface\s+\S+\s+inet6?\s+static' "$IFACES" "$IFACES".d/* 2>/dev/null; then
-      aviso "Voce usa IP fixo. Nao alterei $IFACES, configure a rede no NetworkManager manualmente."
+      aviso "IP fixo detectado. $IFACES mantido intacto."
     else
       cp -a "$IFACES" "$IFACES.bak-$DATA"
       printf 'auto lo\niface lo inet loopback\n' > "$IFACES"
-      aviso "Rede passada para o NetworkManager (backup em $IFACES.bak-$DATA)."
-      aviso "Se usa Wi-Fi, conecte de novo pelo icone de rede depois de reiniciar."
+      info "Rede migrada para o NetworkManager (backup em $IFACES.bak-$DATA)"
     fi
   fi
 
-  apt-get clean
-  msg "Pronto! Reinicie o computador com:  systemctl reboot"
+  apt-get clean >> "$LOG_FILE" 2>&1
+  ok "Cache limpo"
+
+  echo -e "\n${C_VERDE}${C_BOLD}  ╭──────────────────────────────────────────────────────╮"
+  echo -e "  │  ✔ INSTALACAO CONCLUIDA COM SUCESSO!                 │"
+  echo -e "  │    Reinicie o sistema com: systemctl reboot          │"
+  echo -e "  ╰──────────────────────────────────────────────────────╯${C_RESET}\n"
 }
 
 main "$@"
