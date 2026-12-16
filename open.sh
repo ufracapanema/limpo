@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Debian 13 (Trixie) minimo: Openbox + tint2 + jgmenu + picom
-# pt-BR completo, Arc-Dark, Papirus escuro, deteccao automatica de hardware/VM
+# pt-BR completo, Arc-Dark, Papirus escuro, deteccao automatica de hardware/VM/notebook
 #
 # Uso via curl (usuario comum com sudo):
 #   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash
@@ -54,6 +54,7 @@ erro()  { echo -e "\n  ${C_VERMELHO}${C_BOLD}✖ [ERRO]${C_RESET} $*\n" >&2; exi
 CPU_VENDOR="desconhecido"
 GPU_VENDORS=""
 VM_TYPE="none"
+TEM_BATERIA="false"
 PLYMOUTH_MODULES=()
 
 executar_apt() {
@@ -98,6 +99,10 @@ detectar_hardware() {
     CPU_VENDOR="amd"
   fi
 
+  if ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
+    TEM_BATERIA="true"
+  fi
+
   local vga_info=""
   if command -v lspci >/dev/null; then
     vga_info="$(lspci -nn | grep -iE 'vga|3d|display' || true)"
@@ -111,7 +116,7 @@ detectar_hardware() {
   echo "$vga_info" | grep -qiE 'virtio|red hat|qemu|bochs|qxl|1af4:|1b36:' && GPU_VENDORS="$GPU_VENDORS qemu"
   GPU_VENDORS="$(echo "$GPU_VENDORS" | xargs)"
 
-  info "CPU: ${CPU_VENDOR} | Video: ${GPU_VENDORS:-generico} | VM: ${VM_TYPE}"
+  info "CPU: ${CPU_VENDOR} | Video: ${GPU_VENDORS:-generico} | VM: ${VM_TYPE} | Notebook/Bateria: ${TEM_BATERIA}"
 }
 
 instalar_drivers_hardware() {
@@ -314,8 +319,9 @@ main() {
   instalar_drivers_hardware
 
   etapa "Instalando Openbox, tint2, jgmenu, calendario e LightDM"
-  executar_apt "Ambiente de janelas, calendario e login instalados" install -y --no-install-recommends \
-    openbox obconf tint2 jgmenu gsimplecal nitrogen arandr lightdm lightdm-gtk-greeter
+  executar_apt "Ambiente de janelas, menus, calendario e login instalados" install -y --no-install-recommends \
+    openbox obconf tint2 jgmenu gsimplecal nitrogen arandr lightdm lightdm-gtk-greeter \
+    python3-xdg menu menu-xdg
 
   etapa "Instalando gerenciamento de rede e audio compacto (PipeWire)"
   executar_apt "Rede e controle de audio instalados" install -y --no-install-recommends \
@@ -420,12 +426,12 @@ icon-theme-name=$ICONES
 background=#2f343f
 EOF
 
-  # Tema Openbox escuro alinhado a paleta oficial do Arc-Dark
+  # Tema Openbox escuro alinhado ao Arc-Dark com barra de titulo mais alta
   mkdir -p /usr/share/themes/Openbox-Escuro/openbox-3
   cat > /usr/share/themes/Openbox-Escuro/openbox-3/themerc <<'EOF'
 border.width: 1
-padding.width: 5
-padding.height: 3
+padding.width: 8
+padding.height: 8
 window.handle.width: 0
 window.client.padding.width: 0
 window.client.padding.height: 0
@@ -471,7 +477,7 @@ EOF
   find /usr/share/themes -mindepth 2 -maxdepth 2 -type d -name "openbox-3" \
     ! -path "/usr/share/themes/Openbox-Escuro/openbox-3" -exec rm -rf {} +
 
-  ok "Tema $TEMA, icones $ICONES, bordas Arc-Dark e LightDM aplicados"
+  ok "Tema $TEMA, icones $ICONES, barra de janela ampliada e LightDM aplicados"
 
   etapa "Configurando ambiente do usuario ($USUARIO)"
   # Icone simbolico branco do Debian para o botao azul do menu
@@ -482,14 +488,14 @@ EOF
 </svg>
 EOF
 
-  # Wrapper robusto para o jgmenu abrir sempre que clicado
+  # Wrapper robusto para o jgmenu dinamico (detecta novos programas instalados)
   cat > /usr/local/bin/menu-sistema <<'EOF'
 #!/bin/sh
 if pgrep -x jgmenu >/dev/null 2>&1; then
   pkill -x jgmenu
   exit 0
 fi
-exec jgmenu --simple --csv-file="$HOME/.config/jgmenu/menu.csv"
+exec jgmenu_run
 EOF
   chmod 755 /usr/local/bin/menu-sistema
 
@@ -534,6 +540,16 @@ EOF
 </channel>
 EOF
 
+  # Garante icone de bateria ativo na bandeja quando for notebook
+  cat > "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-power-manager" version="1.0">
+  <property name="xfce4-power-manager" type="empty">
+    <property name="show-tray-icon" type="bool" value="true"/>
+  </property>
+</channel>
+EOF
+
   # Compositor picom leve para eliminar pontas pretas nos cantos arredondados
   cat > "$TMP/.config/picom/picom.conf" <<'EOF'
 backend = "xrender";
@@ -567,11 +583,13 @@ hotkey_mute=XF86AudioMute
 use_gtk_theme=true
 EOF
 
-  # Aplicacao garantida do tema Openbox-Escuro e atalhos no rc.xml
+  # Aplicacao garantida do tema Openbox-Escuro, icones no menu e atalhos no rc.xml
   cp /etc/xdg/openbox/rc.xml "$TMP/.config/openbox/rc.xml"
   awk '
     /<theme>/ { in_theme=1 }
     in_theme && /<name>/ { sub(/<name>[^<]*<\/name>/, "<name>Openbox-Escuro</name>"); in_theme=0 }
+    /<menu>/ { in_menu=1 }
+    in_menu && /<showIcons>/ { sub(/<showIcons>[^<]*<\/showIcons>/, "<showIcons>yes</showIcons>"); in_menu=0 }
     { print }
   ' "$TMP/.config/openbox/rc.xml" > "$TMP/.config/openbox/rc.xml.tmp" && mv "$TMP/.config/openbox/rc.xml.tmp" "$TMP/.config/openbox/rc.xml"
 
@@ -581,33 +599,102 @@ EOF
   <keybind key="W-space"><action name="Execute"><command>menu-sistema</command></action></keybind>\
   <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/rc.xml"
 
-  # Menu do botao direito no desktop estilo LXDE
+  # Menu original completo do Openbox em portugues com icones Papirus-Dark
   cat > "$TMP/.config/openbox/menu.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
-  <menu id="root-menu" label="Área de Trabalho">
-    <item label="Criar nova pasta">
+  <menu id="apps-acessorios" label="Acessórios" icon="/usr/share/icons/Papirus-Dark/24x24/categories/applications-utilities.svg">
+    <item label="Terminal" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-terminal.svg">
+      <action name="Execute"><command>xfce4-terminal</command></action>
+    </item>
+    <item label="Gerenciador de arquivos" icon="/usr/share/icons/Papirus-Dark/24x24/apps/system-file-manager.svg">
+      <action name="Execute"><command>thunar</command></action>
+    </item>
+    <item label="Compactador de arquivos" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-file-archiver.svg">
+      <action name="Execute"><command>xarchiver</command></action>
+    </item>
+    <item label="Leitor de PDF" icon="/usr/share/icons/Papirus-Dark/24x24/apps/atril.svg">
+      <action name="Execute"><command>atril</command></action>
+    </item>
+    <item label="Gerenciador de tarefas" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-system-monitor.svg">
+      <action name="Execute"><command>lxtask</command></action>
+    </item>
+  </menu>
+
+  <menu id="apps-internet" label="Internet" icon="/usr/share/icons/Papirus-Dark/24x24/categories/applications-internet.svg">
+    <item label="Navegador Chromium" icon="/usr/share/icons/Papirus-Dark/24x24/apps/chromium.svg">
+      <action name="Execute"><command>chromium</command></action>
+    </item>
+    <item label="Conexões de rede" icon="/usr/share/icons/Papirus-Dark/24x24/apps/preferences-system-network.svg">
+      <action name="Execute"><command>nm-connection-editor</command></action>
+    </item>
+  </menu>
+
+  <menu id="apps-config" label="Configurações" icon="/usr/share/icons/Papirus-Dark/24x24/categories/preferences-system.svg">
+    <item label="Papel de parede" icon="/usr/share/icons/Papirus-Dark/24x24/apps/preferences-desktop-wallpaper.svg">
+      <action name="Execute"><command>nitrogen</command></action>
+    </item>
+    <item label="Resolução de vídeo" icon="/usr/share/icons/Papirus-Dark/24x24/apps/video-display.svg">
+      <action name="Execute"><command>arandr</command></action>
+    </item>
+    <item label="Controle de áudio" icon="/usr/share/icons/Papirus-Dark/24x24/apps/multimedia-volume-control.svg">
+      <action name="Execute"><command>pavucontrol</command></action>
+    </item>
+    <item label="Impressoras" icon="/usr/share/icons/Papirus-Dark/24x24/apps/printer.svg">
+      <action name="Execute"><command>system-config-printer</command></action>
+    </item>
+    <item label="Gerenciador de energia" icon="/usr/share/icons/Papirus-Dark/24x24/apps/xfce4-power-manager-settings.svg">
+      <action name="Execute"><command>xfce4-power-manager-settings</command></action>
+    </item>
+    <item label="Aparência das janelas" icon="/usr/share/icons/Papirus-Dark/24x24/apps/obconf.svg">
+      <action name="Execute"><command>obconf</command></action>
+    </item>
+  </menu>
+
+  <menu id="system-menu" label="Sistema" icon="/usr/share/icons/Papirus-Dark/24x24/categories/applications-system.svg">
+    <item label="Recarregar Openbox" icon="/usr/share/icons/Papirus-Dark/24x24/actions/view-refresh.svg">
+      <action name="Reconfigure"/>
+    </item>
+    <item label="Reiniciar Openbox" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-reboot.svg">
+      <action name="Restart"/>
+    </item>
+    <separator/>
+    <item label="Encerrar sessão" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-log-out.svg">
+      <action name="Exit"><prompt>yes</prompt></action>
+    </item>
+    <item label="Suspender" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-suspend.svg">
+      <action name="Execute"><command>systemctl suspend</command></action>
+    </item>
+    <item label="Reiniciar computador" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-reboot.svg">
+      <action name="Execute"><command>systemctl reboot</command></action>
+    </item>
+    <item label="Desligar computador" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-shutdown.svg">
+      <action name="Execute"><command>systemctl poweroff</command></action>
+    </item>
+  </menu>
+
+  <menu id="root-menu" label="Openbox">
+    <separator label="Aplicativos"/>
+    <menu id="apps-acessorios"/>
+    <menu id="apps-internet"/>
+    <item label="Todos os programas (Menu)" icon="/usr/share/icons/Papirus-Dark/24x24/categories/applications-other.svg">
+      <action name="Execute"><command>menu-sistema</command></action>
+    </item>
+    <separator label="Área de Trabalho"/>
+    <item label="Criar nova pasta" icon="/usr/share/icons/Papirus-Dark/24x24/actions/folder-new.svg">
       <action name="Execute"><command>nova-pasta-desktop</command></action>
     </item>
-    <item label="Abrir terminal aqui">
+    <item label="Abrir terminal aqui" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-terminal.svg">
       <action name="Execute"><command>sh -c 'cd "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME")" && exec xfce4-terminal'</command></action>
     </item>
     <separator/>
-    <item label="Papel de parede">
-      <action name="Execute"><command>nitrogen</command></action>
-    </item>
-    <item label="Resolução de vídeo">
-      <action name="Execute"><command>arandr</command></action>
-    </item>
-    <separator/>
-    <item label="Recarregar área de trabalho">
-      <action name="Reconfigure"/>
-    </item>
+    <menu id="apps-config"/>
+    <menu id="system-menu"/>
   </menu>
 </openbox_menu>
 EOF
 
-  # Ordem no systray: Rede primeiro (esquerda), Volume depois (perto da data)
+  # Ordem no systray: Rede -> Volume -> Bateria (se notebook) -> Data
   cat > "$TMP/.config/openbox/autostart" <<'EOF'
 [ -x "$HOME/.screenlayout/padrao.sh" ] && "$HOME/.screenlayout/padrao.sh"
 xsetroot -solid "#2f343f"
@@ -617,16 +704,25 @@ tint2 &
 lxpolkit &
 (sleep 1; nm-applet) &
 (sleep 3; volumeicon) &
-(sleep 4; xfce4-power-manager) &
+if ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
+  (sleep 5; xfce4-power-manager) &
+else
+  (sleep 5; xfce4-power-manager --no-daemon) &
+fi
 EOF
 
-  cat > "$TMP/.config/jgmenu/menu.csv" <<'EOF'
+  # jgmenu hibrido: atalhos rapidos no topo + lista automatica de todos os programas instalados
+  cat > "$TMP/.config/jgmenu/prepend.csv" <<'EOF'
 Terminal,xfce4-terminal,utilities-terminal
 Gerenciador de arquivos,thunar,system-file-manager
 Navegador Chromium,chromium,chromium
 Leitor de PDF,atril,document-viewer
 Compactador de arquivos,xarchiver,utilities-file-archiver
 Gerenciador de tarefas,lxtask,utilities-system-monitor
+^sep()
+EOF
+
+  cat > "$TMP/.config/jgmenu/append.csv" <<'EOF'
 ^sep()
 Configurações,^checkout(config),preferences-system
 Sair,^checkout(sair),system-shutdown
@@ -652,12 +748,13 @@ EOF
   cat > "$TMP/.config/jgmenu/jgmenurc" <<EOF
 stay_alive = 0
 tint2_look = 0
+csv_cmd = pmenu
 position_mode = fixed
 menu_halign = left
 menu_valign = bottom
 menu_margin_x = 4
 menu_margin_y = 38
-menu_width = 250
+menu_width = 260
 menu_radius = 6
 item_height = 30
 font = DejaVu Sans 10
