@@ -475,14 +475,29 @@ rounded = 0
 border_width = 0
 background_color = #1e1e1e 95
 border_color = #000000 0
-# fundo 2: janela ativa e botao do menu
+
+# fundo 2: botao Menu
 rounded = 6
 border_width = 0
-background_color = #3281ea 70
+background_color = #3281ea 85
 border_color = #000000 0
 
+# fundo 3: programa aberto em segundo plano (linha cinza embaixo)
+rounded = 0
+border_width = 2
+border_sides = B
+background_color = #000000 0
+border_color = #777777 80
+
+# fundo 4: programa ativo em foco (linha azul embaixo)
+rounded = 0
+border_width = 2
+border_sides = B
+background_color = #ffffff 6
+border_color = #3281ea 100
+
 panel_items = PTSC
-panel_size = 100% 34
+panel_size = 100% 36
 panel_position = bottom center horizontal
 panel_background_id = 1
 panel_padding = 4 2 6
@@ -499,14 +514,13 @@ button_font_color = #ffffff 100
 button_padding = 12 4
 
 taskbar_mode = single_desktop
-taskbar_padding = 2 0 3
-task_text = 1
+taskbar_padding = 4 0 4
+task_text = 0
 task_icon = 1
-task_maximum_size = 200 30
-task_padding = 6 3
-task_font = DejaVu Sans 9
-task_font_color = #eeeeee 100
-task_active_background_id = 2
+task_maximum_size = 38 34
+task_padding = 7 4
+task_background_id = 3
+task_active_background_id = 4
 mouse_left = toggle_iconify
 
 systray_padding = 4 2 6
