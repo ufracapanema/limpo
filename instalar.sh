@@ -82,7 +82,7 @@ apt-get install -y --no-install-recommends \
 
 
 # ==============================================================================
-# BLOCO 5: REDE, NAVEGADOR, TEMAS E GERENCIADOR DE LOGIN LY (TUI)
+# BLOCO 5: REDE, NAVEGADOR, TEMAS, DEPENDÊNCIAS LINUX TOYS E COMPILAÇÃO DO LY
 # ==============================================================================
 printf "=== [5/7] Instalando rede, Chromium, temas e compilando o Ly ===\n"
 apt-get install -y --no-install-recommends \
@@ -104,29 +104,38 @@ apt-get install -y --no-install-recommends \
     adwaita-icon-theme \
     librsvg2-common \
     gtk2-engines-murrine \
+    curl \
+    sudo \
+    zenity \
+    gir1.2-gtk-3.0 \
     git \
     ca-certificates \
     build-essential \
     libpam0g-dev \
     libxcb-xkb-dev \
-    zig
+    xz-utils
 
 # Habilita gerenciamento total das interfaces pelo NetworkManager
 if [ -f /etc/NetworkManager/NetworkManager.conf ]; then
     sed -i 's/managed=false/managed=true/g' /etc/NetworkManager/NetworkManager.conf
 fi
 
+# Baixa o binário oficial do Zig em /tmp (não existe no apt do Debian 13)
+rm -rf /tmp/zig /tmp/zig.tar.xz /tmp/ly
+curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz -o /tmp/zig.tar.xz
+tar -xf /tmp/zig.tar.xz -C /tmp
+mv /tmp/zig-linux-x86_64-0.13.0 /tmp/zig
+
 # Clona, compila e instala o Ly (fairyglade/ly)
-rm -rf /tmp/ly
 git clone --depth 1 https://github.com/fairyglade/ly.git /tmp/ly
 cd /tmp/ly
-zig build
-zig build installexe -Dinit_system=systemd
+/tmp/zig/zig build
+/tmp/zig/zig build installexe -Dinit_system=systemd
 cd /
-rm -rf /tmp/ly
 
-# Remove pacotes pesados de compilação para manter o sistema enxuto
-apt-get purge -y --auto-remove git build-essential libpam0g-dev libxcb-xkb-dev zig
+# Remove binário do Zig, código-fonte e pacotes de compilação para manter o sistema leve
+rm -rf /tmp/ly /tmp/zig /tmp/zig.tar.xz
+apt-get purge -y --auto-remove git build-essential libpam0g-dev libxcb-xkb-dev xz-utils
 
 # Ajusta a configuração do Ly (/etc/ly/config.ini) para salvar último usuário e sessão
 if [ -f /etc/ly/config.ini ]; then
@@ -136,7 +145,7 @@ if [ -f /etc/ly/config.ini ]; then
     sed -i 's/^#* *blank_password *=.*/blank_password = false/' /etc/ly/config.ini
 fi
 
-# Desativa o getty padrão no tty2 (onde o Ly atua por padrão) e ativa o serviço do Ly
+# Desativa o getty padrão no tty2 (onde o Ly atua) e ativa os serviços
 systemctl disable getty@tty2.service 2>/dev/null || true
 systemctl set-default graphical.target
 systemctl enable NetworkManager
