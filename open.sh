@@ -117,7 +117,6 @@ detectar_hardware() {
 instalar_drivers_hardware() {
   local pkg_optional=()
 
-  # Microcodigo da CPU (apenas em hardware fisico)
   if [[ "$VM_TYPE" == "none" ]]; then
     if [[ "$CPU_VENDOR" == "intel" ]]; then
       pkg_optional+=(intel-microcode)
@@ -128,11 +127,9 @@ instalar_drivers_hardware() {
     fi
   fi
 
-  # Firmwares gerais de rede e sistema
   pkg_optional+=(firmware-linux-free firmware-misc-nonfree firmware-iwlwifi \
                  firmware-realtek firmware-atheros firmware-brcm80211)
 
-  # Drivers de Video
   if [[ " $GPU_VENDORS " == *" intel "* ]]; then
     PLYMOUTH_MODULES+=(i915)
     local cpu_model
@@ -164,7 +161,6 @@ instalar_drivers_hardware() {
     fi
   fi
 
-  # Integracao para Maquinas Virtuais
   if [[ "$VM_TYPE" != "none" ]]; then
     info "Integracao de Maquina Virtual ($VM_TYPE)"
     case "$VM_TYPE" in
@@ -187,8 +183,7 @@ instalar_drivers_hardware() {
   fi
 
   local total_pkgs=${#pkg_optional[@]}
-  local idx=0
-  local pct=0 filled empty bar space
+  local idx=0 pct=0 filled empty bar space
 
   for p in "${pkg_optional[@]}"; do
     idx=$((idx + 1))
@@ -262,7 +257,6 @@ main() {
   : > "$LOG_FILE"
   export DEBIAN_FRONTEND=noninteractive
 
-  # Modo isolado: apenas Plymouth
   if [[ "${1:-}" == --plymouth ]]; then
     ETAPA_TOTAL=3
     banner
@@ -314,14 +308,14 @@ main() {
   detectar_hardware
   instalar_drivers_hardware
 
-  etapa "Instalando Openbox, tint2, jgmenu e LightDM"
-  executar_apt "Ambiente de janelas e login instalados" install -y --no-install-recommends \
-    openbox obconf tint2 jgmenu nitrogen arandr lightdm lightdm-gtk-greeter
+  etapa "Instalando Openbox, tint2, jgmenu, calendario e LightDM"
+  executar_apt "Ambiente de janelas, calendario e login instalados" install -y --no-install-recommends \
+    openbox obconf tint2 jgmenu gsimplecal nitrogen arandr lightdm lightdm-gtk-greeter
 
-  etapa "Instalando gerenciamento de rede e audio (PipeWire)"
-  executar_apt "Rede e audio instalados" install -y --no-install-recommends \
+  etapa "Instalando gerenciamento de rede e audio compacto (PipeWire)"
+  executar_apt "Rede e controle de audio instalados" install -y --no-install-recommends \
     network-manager network-manager-applet nm-connection-editor wpasupplicant wireless-regdb \
-    pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol pasystray
+    pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol volumeicon-alsa
 
   etapa "Instalando suporte a impressoras (CUPS)"
   executar_apt "Suporte a impressao instalado" install -y \
@@ -397,7 +391,13 @@ EOF
   mkdir -p /etc/chromium.d
   echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --force-dark-mode"' > /etc/chromium.d/modo-escuro
 
-  mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d
+  # LightDM: tema escuro + lista de usuarios visivel
+  mkdir -p /etc/lightdm/lightdm.conf.d /etc/lightdm/lightdm-gtk-greeter.conf.d
+  cat > /etc/lightdm/lightdm.conf.d/50-usuarios.conf <<'EOF'
+[Seat:*]
+greeter-hide-users=false
+EOF
+
   cat > /etc/lightdm/lightdm-gtk-greeter.conf.d/50-tema.conf <<EOF
 [greeter]
 theme-name=$TEMA
@@ -446,21 +446,56 @@ osd.bg.color: #2c2c2c
 osd.label.bg: parentrelative
 osd.label.text.color: #eeeeee
 EOF
-  ok "Tema $TEMA e icones $ICONES aplicados"
+  ok "Tema $TEMA, icones $ICONES e lista de usuarios no LightDM aplicados"
 
   etapa "Configurando ambiente do usuario ($USUARIO)"
+  # Wrapper robusto para o jgmenu abrir sempre que clicado
   cat > /usr/local/bin/menu-sistema <<'EOF'
 #!/bin/sh
-exec jgmenu --csv-file="$HOME/.config/jgmenu/menu.csv"
+if pgrep -x jgmenu >/dev/null 2>&1; then
+  pkill -x jgmenu
+  exit 0
+fi
+exec jgmenu --simple --csv-file="$HOME/.config/jgmenu/menu.csv"
 EOF
   chmod 755 /usr/local/bin/menu-sistema
 
+  # Script auxiliar para criar nova pasta na Area de Trabalho via menu do desktop
+  cat > /usr/local/bin/nova-pasta-desktop <<'EOF'
+#!/bin/sh
+DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+mkdir -p "$DIR"
+BASE="$DIR/Nova Pasta"
+DEST="$BASE"
+N=2
+while [ -e "$DEST" ]; do
+  DEST="$BASE ($N)"
+  N=$((N + 1))
+done
+mkdir -p "$DEST"
+exec thunar "$DIR"
+EOF
+  chmod 755 /usr/local/bin/nova-pasta-desktop
+
   local TMP
   TMP="$(mktemp -d)"
-  mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,gtk-3.0,gtk-4.0}
+  mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,volumeicon,gtk-3.0,gtk-4.0}
   echo "$GTK_INI" > "$TMP/.config/gtk-3.0/settings.ini"
   echo "$GTK_INI" > "$TMP/.config/gtk-4.0/settings.ini"
   echo "$GTK2_RC" > "$TMP/.gtkrc-2.0"
+
+  # Configuracao do volumeicon (clique esquerdo = apenas slider, clique direito/meio = mudo/mixer)
+  cat > "$TMP/.config/volumeicon/volumeicon" <<'EOF'
+[StatusIcon]
+stepsize=5
+onclick=pavucontrol
+use_horizontal_slider=false
+show_sound_level=true
+hotkey_up=XF86AudioRaiseVolume
+hotkey_down=XF86AudioLowerVolume
+hotkey_mute=XF86AudioMute
+use_gtk_theme=true
+EOF
 
   cp /etc/xdg/openbox/rc.xml "$TMP/.config/openbox/rc.xml"
   sed -i '/<theme>/,/<\/theme>/ s|<name>[^<]*</name>|<name>Openbox-Escuro</name>|' "$TMP/.config/openbox/rc.xml"
@@ -470,34 +505,28 @@ EOF
   <keybind key="W-space"><action name="Execute"><command>menu-sistema</command></action></keybind>\
   <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/rc.xml"
 
+  # Menu do botao direito no desktop estilo LXDE (enxuto: pasta, papel de parede, resolucao)
   cat > "$TMP/.config/openbox/menu.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
-  <menu id="config-menu" label="Configurações">
-    <item label="Rede"><action name="Execute"><command>nm-connection-editor</command></action></item>
-    <item label="Áudio"><action name="Execute"><command>pavucontrol</command></action></item>
-    <item label="Resolução de vídeo"><action name="Execute"><command>arandr</command></action></item>
-    <item label="Impressoras"><action name="Execute"><command>system-config-printer</command></action></item>
-    <item label="Papel de parede"><action name="Execute"><command>nitrogen</command></action></item>
-    <item label="Energia"><action name="Execute"><command>xfce4-power-manager-settings</command></action></item>
-    <item label="Aparência das janelas"><action name="Execute"><command>obconf</command></action></item>
-  </menu>
-  <menu id="sair-menu" label="Sair">
-    <item label="Encerrar sessão"><action name="Exit"><prompt>no</prompt></action></item>
-    <item label="Suspender"><action name="Execute"><command>systemctl suspend</command></action></item>
-    <item label="Reiniciar"><action name="Execute"><command>systemctl reboot</command></action></item>
-    <item label="Desligar"><action name="Execute"><command>systemctl poweroff</command></action></item>
-  </menu>
-  <menu id="root-menu" label="Menu">
-    <item label="Terminal"><action name="Execute"><command>xfce4-terminal</command></action></item>
-    <item label="Gerenciador de arquivos"><action name="Execute"><command>thunar</command></action></item>
-    <item label="Navegador Chromium"><action name="Execute"><command>chromium</command></action></item>
-    <item label="Gerenciador de tarefas"><action name="Execute"><command>lxtask</command></action></item>
+  <menu id="root-menu" label="Área de Trabalho">
+    <item label="Criar nova pasta">
+      <action name="Execute"><command>nova-pasta-desktop</command></action>
+    </item>
+    <item label="Abrir terminal aqui">
+      <action name="Execute"><command>sh -c 'cd "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME")" && exec xfce4-terminal'</command></action>
+    </item>
     <separator/>
-    <menu id="config-menu"/>
+    <item label="Papel de parede">
+      <action name="Execute"><command>nitrogen</command></action>
+    </item>
+    <item label="Resolução de vídeo">
+      <action name="Execute"><command>arandr</command></action>
+    </item>
     <separator/>
-    <item label="Recarregar o Openbox"><action name="Reconfigure"/></item>
-    <menu id="sair-menu"/>
+    <item label="Recarregar área de trabalho">
+      <action name="Reconfigure"/>
+    </item>
   </menu>
 </openbox_menu>
 EOF
@@ -509,7 +538,7 @@ nitrogen --restore &
 tint2 &
 lxpolkit &
 (sleep 2; nm-applet) &
-(sleep 2; pasystray) &
+(sleep 2; volumeicon) &
 (sleep 2; xfce4-power-manager) &
 EOF
 
@@ -541,6 +570,7 @@ Desligar,systemctl poweroff,system-shutdown
 EOF
 
   cat > "$TMP/.config/jgmenu/jgmenurc" <<EOF
+stay_alive = 0
 tint2_look = 0
 position_mode = fixed
 menu_halign = left
@@ -569,10 +599,10 @@ border_width = 0
 background_color = #1e1e1e 95
 border_color = #000000 0
 
-# fundo 2: botao Menu
+# fundo 2: botao Debian (transparente com leve destaque)
 rounded = 6
 border_width = 0
-background_color = #3281ea 85
+background_color = #ffffff 8
 border_color = #000000 0
 
 # fundo 3: programa aberto em segundo plano (linha cinza embaixo)
@@ -599,12 +629,10 @@ strut_policy = follow_size
 wm_menu = 1
 
 button = new
-button_text = Menu
+button_icon = debian-swirl
 button_lclick_command = menu-sistema
 button_background_id = 2
-button_font = DejaVu Sans Bold 10
-button_font_color = #ffffff 100
-button_padding = 12 4
+button_padding = 8 4
 
 taskbar_mode = single_desktop
 taskbar_padding = 4 0 4
@@ -626,6 +654,7 @@ time1_font = DejaVu Sans Bold 9
 time2_font = DejaVu Sans 7
 clock_font_color = #eeeeee 100
 clock_padding = 6 0
+clock_lclick_command = gsimplecal
 EOF
 
   while IFS= read -r -d '' f; do
@@ -641,7 +670,7 @@ EOF
   for g in audio video netdev lpadmin plugdev render; do
     getent group "$g" >/dev/null && usermod -aG "$g" "$USUARIO"
   done
-  ok "Arquivos do Openbox, tint2 e jgmenu gravados"
+  ok "Arquivos do Openbox, tint2, jgmenu e volumeicon gravados"
 
   etapa "Configurando tela de boot (Plymouth)"
   configurar_plymouth
