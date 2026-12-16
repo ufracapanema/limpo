@@ -321,7 +321,7 @@ main() {
   etapa "Instalando Openbox, tint2, jgmenu, calendario e LightDM"
   executar_apt "Ambiente de janelas, menus, calendario e login instalados" install -y --no-install-recommends \
     openbox obconf tint2 jgmenu gsimplecal nitrogen arandr lightdm lightdm-gtk-greeter \
-    python3-xdg menu menu-xdg
+    python3-xdg menu menu-xdg libnotify-bin
 
   etapa "Instalando gerenciamento de rede e audio compacto (PipeWire)"
   executar_apt "Rede e controle de audio instalados" install -y --no-install-recommends \
@@ -499,23 +499,6 @@ exec jgmenu_run
 EOF
   chmod 755 /usr/local/bin/menu-sistema
 
-  # Script auxiliar para criar nova pasta na Area de Trabalho via menu do desktop
-  cat > /usr/local/bin/nova-pasta-desktop <<'EOF'
-#!/bin/sh
-DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Área de Trabalho")"
-mkdir -p "$DIR"
-BASE="$DIR/Nova Pasta"
-DEST="$BASE"
-N=2
-while [ -e "$DEST" ]; do
-  DEST="$BASE ($N)"
-  N=$((N + 1))
-done
-mkdir -p "$DEST"
-exec thunar "$DIR"
-EOF
-  chmod 755 /usr/local/bin/nova-pasta-desktop
-
   local TMP
   TMP="$(mktemp -d)"
   mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,volumeicon,picom,gtk-3.0,gtk-4.0}
@@ -540,12 +523,12 @@ EOF
 </channel>
 EOF
 
-  # Garante icone de bateria ativo na bandeja quando for notebook
+  # Desativa o tray icon escuro do xfce4-power-manager (bateria branca nativa no tint2)
   cat > "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfce4-power-manager" version="1.0">
   <property name="xfce4-power-manager" type="empty">
-    <property name="show-tray-icon" type="bool" value="true"/>
+    <property name="show-tray-icon" type="bool" value="false"/>
   </property>
 </channel>
 EOF
@@ -583,13 +566,11 @@ hotkey_mute=XF86AudioMute
 use_gtk_theme=true
 EOF
 
-  # Aplicacao garantida do tema Openbox-Escuro, icones no menu e atalhos no rc.xml
+  # Aplicacao garantida do tema Openbox-Escuro e atalhos no rc.xml
   cp /etc/xdg/openbox/rc.xml "$TMP/.config/openbox/rc.xml"
   awk '
     /<theme>/ { in_theme=1 }
     in_theme && /<name>/ { sub(/<name>[^<]*<\/name>/, "<name>Openbox-Escuro</name>"); in_theme=0 }
-    /<menu>/ { in_menu=1 }
-    in_menu && /<showIcons>/ { sub(/<showIcons>[^<]*<\/showIcons>/, "<showIcons>yes</showIcons>"); in_menu=0 }
     { print }
   ' "$TMP/.config/openbox/rc.xml" > "$TMP/.config/openbox/rc.xml.tmp" && mv "$TMP/.config/openbox/rc.xml.tmp" "$TMP/.config/openbox/rc.xml"
 
@@ -599,119 +580,93 @@ EOF
   <keybind key="W-space"><action name="Execute"><command>menu-sistema</command></action></keybind>\
   <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/rc.xml"
 
-  # Menu original completo do Openbox em portugues com icones Papirus-Dark
+  # Menu padrao do Openbox traduzido para portugues (icones comentados como referencia)
   cat > "$TMP/.config/openbox/menu.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
-  <menu id="apps-acessorios" label="Acessórios" icon="/usr/share/icons/Papirus-Dark/24x24/categories/applications-utilities.svg">
-    <item label="Terminal" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-terminal.svg">
-      <action name="Execute"><command>xfce4-terminal</command></action>
-    </item>
-    <item label="Gerenciador de arquivos" icon="/usr/share/icons/Papirus-Dark/24x24/apps/system-file-manager.svg">
-      <action name="Execute"><command>thunar</command></action>
-    </item>
-    <item label="Compactador de arquivos" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-file-archiver.svg">
-      <action name="Execute"><command>xarchiver</command></action>
-    </item>
-    <item label="Leitor de PDF" icon="/usr/share/icons/Papirus-Dark/24x24/apps/atril.svg">
-      <action name="Execute"><command>atril</command></action>
-    </item>
-    <item label="Gerenciador de tarefas" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-system-monitor.svg">
-      <action name="Execute"><command>lxtask</command></action>
-    </item>
-  </menu>
 
-  <menu id="apps-internet" label="Internet" icon="/usr/share/icons/Papirus-Dark/24x24/categories/applications-internet.svg">
-    <item label="Navegador Chromium" icon="/usr/share/icons/Papirus-Dark/24x24/apps/chromium.svg">
-      <action name="Execute"><command>chromium</command></action>
-    </item>
-    <item label="Conexões de rede" icon="/usr/share/icons/Papirus-Dark/24x24/apps/preferences-system-network.svg">
-      <action name="Execute"><command>nm-connection-editor</command></action>
-    </item>
-  </menu>
+<menu id="apps-editors-menu" label="Editores">
+  <!-- <item label="Nano" icon="/usr/share/icons/Papirus-Dark/24x24/apps/accessories-text-editor.svg"> -->
+  <item label="Nano">
+    <action name="Execute"><command>xfce4-terminal -e nano</command></action>
+  </item>
+</menu>
 
-  <menu id="apps-config" label="Configurações" icon="/usr/share/icons/Papirus-Dark/24x24/categories/preferences-system.svg">
-    <item label="Papel de parede" icon="/usr/share/icons/Papirus-Dark/24x24/apps/preferences-desktop-wallpaper.svg">
-      <action name="Execute"><command>nitrogen</command></action>
-    </item>
-    <item label="Resolução de vídeo" icon="/usr/share/icons/Papirus-Dark/24x24/apps/video-display.svg">
-      <action name="Execute"><command>arandr</command></action>
-    </item>
-    <item label="Controle de áudio" icon="/usr/share/icons/Papirus-Dark/24x24/apps/multimedia-volume-control.svg">
-      <action name="Execute"><command>pavucontrol</command></action>
-    </item>
-    <item label="Impressoras" icon="/usr/share/icons/Papirus-Dark/24x24/apps/printer.svg">
-      <action name="Execute"><command>system-config-printer</command></action>
-    </item>
-    <item label="Gerenciador de energia" icon="/usr/share/icons/Papirus-Dark/24x24/apps/xfce4-power-manager-settings.svg">
-      <action name="Execute"><command>xfce4-power-manager-settings</command></action>
-    </item>
-    <item label="Aparência das janelas" icon="/usr/share/icons/Papirus-Dark/24x24/apps/obconf.svg">
-      <action name="Execute"><command>obconf</command></action>
-    </item>
-  </menu>
+<menu id="apps-net-menu" label="Internet">
+  <!-- <item label="Chromium" icon="/usr/share/icons/Papirus-Dark/24x24/apps/chromium.svg"> -->
+  <item label="Chromium">
+    <action name="Execute"><command>chromium</command></action>
+  </item>
+</menu>
 
-  <menu id="system-menu" label="Sistema" icon="/usr/share/icons/Papirus-Dark/24x24/categories/applications-system.svg">
-    <item label="Recarregar Openbox" icon="/usr/share/icons/Papirus-Dark/24x24/actions/view-refresh.svg">
-      <action name="Reconfigure"/>
-    </item>
-    <item label="Reiniciar Openbox" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-reboot.svg">
-      <action name="Restart"/>
-    </item>
-    <separator/>
-    <item label="Encerrar sessão" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-log-out.svg">
-      <action name="Exit"><prompt>yes</prompt></action>
-    </item>
-    <item label="Suspender" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-suspend.svg">
-      <action name="Execute"><command>systemctl suspend</command></action>
-    </item>
-    <item label="Reiniciar computador" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-reboot.svg">
-      <action name="Execute"><command>systemctl reboot</command></action>
-    </item>
-    <item label="Desligar computador" icon="/usr/share/icons/Papirus-Dark/24x24/actions/system-shutdown.svg">
-      <action name="Execute"><command>systemctl poweroff</command></action>
-    </item>
-  </menu>
+<menu id="apps-term-menu" label="Terminais">
+  <!-- <item label="Terminal XFCE" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-terminal.svg"> -->
+  <item label="Terminal XFCE">
+    <action name="Execute"><command>xfce4-terminal</command></action>
+  </item>
+</menu>
 
-  <menu id="root-menu" label="Openbox">
-    <separator label="Aplicativos"/>
-    <menu id="apps-acessorios"/>
-    <menu id="apps-internet"/>
-    <item label="Todos os programas (Menu)" icon="/usr/share/icons/Papirus-Dark/24x24/categories/applications-other.svg">
-      <action name="Execute"><command>menu-sistema</command></action>
-    </item>
-    <separator label="Área de Trabalho"/>
-    <item label="Criar nova pasta" icon="/usr/share/icons/Papirus-Dark/24x24/actions/folder-new.svg">
-      <action name="Execute"><command>nova-pasta-desktop</command></action>
-    </item>
-    <item label="Abrir terminal aqui" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-terminal.svg">
-      <action name="Execute"><command>sh -c 'cd "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME")" && exec xfce4-terminal'</command></action>
-    </item>
-    <separator/>
-    <menu id="apps-config"/>
-    <menu id="system-menu"/>
-  </menu>
+<menu id="apps-fileman-menu" label="Gerenciadores de Arquivos">
+  <!-- <item label="Thunar" icon="/usr/share/icons/Papirus-Dark/24x24/apps/system-file-manager.svg"> -->
+  <item label="Thunar">
+    <action name="Execute"><command>thunar</command></action>
+  </item>
+  <!-- <item label="Xarchiver" icon="/usr/share/icons/Papirus-Dark/24x24/apps/utilities-file-archiver.svg"> -->
+  <item label="Xarchiver">
+    <action name="Execute"><command>xarchiver</command></action>
+  </item>
+</menu>
+
+<menu id="system-menu" label="Sistema">
+  <item label="Configurações do Openbox">
+    <action name="Execute"><command>obconf</command></action>
+  </item>
+  <item label="Papel de Parede">
+    <action name="Execute"><command>nitrogen</command></action>
+  </item>
+  <item label="Resolução de Vídeo">
+    <action name="Execute"><command>arandr</command></action>
+  </item>
+  <item label="Impressoras">
+    <action name="Execute"><command>system-config-printer</command></action>
+  </item>
+  <separator/>
+  <item label="Reconfigurar Openbox">
+    <action name="Reconfigure"/>
+  </item>
+</menu>
+
+<menu id="root-menu" label="Openbox 3">
+  <separator label="Aplicativos"/>
+  <menu id="apps-term-menu"/>
+  <menu id="apps-fileman-menu"/>
+  <menu id="apps-net-menu"/>
+  <menu id="apps-editors-menu"/>
+  <separator label="Sistema"/>
+  <menu id="system-menu"/>
+  <separator/>
+  <item label="Sair">
+    <action name="Exit"><prompt>yes</prompt></action>
+  </item>
+</menu>
+
 </openbox_menu>
 EOF
 
-  # Ordem no systray: Rede -> Volume -> Bateria (se notebook) -> Data
+  # Autostart sem duplicacao de processos
   cat > "$TMP/.config/openbox/autostart" <<'EOF'
 [ -x "$HOME/.screenlayout/padrao.sh" ] && "$HOME/.screenlayout/padrao.sh"
 xsetroot -solid "#2f343f"
 picom --config "$HOME/.config/picom/picom.conf" -b
 nitrogen --restore &
-tint2 &
-lxpolkit &
-(sleep 1; nm-applet) &
-(sleep 3; volumeicon) &
-if ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
-  (sleep 5; xfce4-power-manager) &
-else
-  (sleep 5; xfce4-power-manager --no-daemon) &
-fi
+pgrep -x tint2 >/dev/null || tint2 &
+pgrep -x lxpolkit >/dev/null || lxpolkit &
+(sleep 1; pgrep -x nm-applet >/dev/null || nm-applet) &
+(sleep 3; pgrep -x volumeicon >/dev/null || volumeicon) &
+(sleep 4; pgrep -x xfce4-power-manager >/dev/null || xfce4-power-manager) &
 EOF
 
-  # jgmenu hibrido: atalhos rapidos no topo + lista automatica de todos os programas instalados
+  # jgmenu dinamico: atalhos rapidos no topo + todos os programas instalados (csv_cmd = apps)
   cat > "$TMP/.config/jgmenu/prepend.csv" <<'EOF'
 Terminal,xfce4-terminal,utilities-terminal
 Gerenciador de arquivos,thunar,system-file-manager
@@ -748,7 +703,7 @@ EOF
   cat > "$TMP/.config/jgmenu/jgmenurc" <<EOF
 stay_alive = 0
 tint2_look = 0
-csv_cmd = pmenu
+csv_cmd = apps
 position_mode = fixed
 menu_halign = left
 menu_valign = bottom
@@ -802,7 +757,7 @@ border_width = 0
 background_color = #2f343f 95
 border_color = #000000 0
 
-panel_items = PTSC
+panel_items = PTSBC
 panel_size = 100% 36
 panel_position = bottom center horizontal
 panel_background_id = 1
@@ -832,6 +787,19 @@ systray_padding = 4 2 6
 systray_icon_size = 22
 systray_icon_theme = Papirus-Dark
 systray_sort = none
+
+battery_low_status = 15
+battery_low_cmd = notify-send "Bateria fraca" "Conecte o carregador."
+battery_full_cmd =
+bat1_font = DejaVu Sans Bold 8
+bat2_font = DejaVu Sans 7
+battery_font_color = #d3dae3 100
+bat1_format = %p
+bat2_format = %s
+battery_padding = 6 0
+battery_background_id = 0
+battery_hide = 101
+battery_lclick_command = xfce4-power-manager-settings
 
 time1_format = %H:%M
 time2_format = %d/%m/%Y
