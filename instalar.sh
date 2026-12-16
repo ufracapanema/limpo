@@ -3,17 +3,27 @@ set -e
 
 export DEBIAN_FRONTEND=noninteractive
 
-# Verifica se está rodando como root
+# ==============================================================================
+# BLOCO 0: VERIFICAÇÃO DE PRIVILÉGIOS (ROOT)
+# ==============================================================================
 if [ "$(id -u)" -ne 0 ]; then
-    printf "Erro: Execute este script como root (use su - antes de rodar).\n" >&2
+    printf "Erro: Execute este script como root (use 'su -' antes de rodar).\n" >&2
     exit 1
 fi
 
-printf "\n=== [1/7] Atualizando repositórios do Debian 13 ===\n"
+
+# ==============================================================================
+# BLOCO 1: ATUALIZAÇÃO DO SISTEMA E REPOSITÓRIOS (DEBIAN 13)
+# ==============================================================================
+printf "\n=== [1/7] Atualizando repositórios e pacotes base ===\n"
 apt-get update -qq
 apt-get upgrade -y -qq
 
-printf "=== [2/7] Configurando idioma e teclado Português do Brasil (pt_BR / ABNT2) ===\n"
+
+# ==============================================================================
+# BLOCO 2: IDIOMA PORTUGUÊS DO BRASIL (pt_BR) E TECLADO ABNT2
+# ==============================================================================
+printf "=== [2/7] Configurando idioma pt_BR.UTF-8 e teclado ABNT2 ===\n"
 apt-get install -y --no-install-recommends \
     locales \
     keyboard-configuration \
@@ -33,7 +43,11 @@ EOF
 
 setupcon -k --force || true
 
-printf "=== [3/7] Instalando servidor gráfico (Xorg) e Plymouth (BGRT) ===\n"
+
+# ==============================================================================
+# BLOCO 3: SERVIDOR GRÁFICO (XORG) E TELA DE BOOT (PLYMOUTH + BGRT)
+# ==============================================================================
+printf "=== [3/7] Instalando Xorg mínimo e Plymouth (tema BGRT) ===\n"
 apt-get install -y --no-install-recommends \
     xserver-xorg-core \
     xserver-xorg-input-all \
@@ -51,6 +65,10 @@ if [ -f /etc/default/grub ]; then
 fi
 update-initramfs -u
 
+
+# ==============================================================================
+# BLOCO 4: GERENCIADOR DE JANELAS, PAINEL, MENU E TELA DE LOGIN
+# ==============================================================================
 printf "=== [4/7] Instalando Openbox, Tint2, jgmenu, LightDM e LXRandR ===\n"
 apt-get install -y --no-install-recommends \
     openbox \
@@ -65,7 +83,11 @@ apt-get install -y --no-install-recommends \
     accountsservice \
     lxrandr
 
-printf "=== [5/7] Instalando rede, navegador, temas e suporte completo a ícones SVG ===\n"
+
+# ==============================================================================
+# BLOCO 5: REDE, NAVEGADOR, GERENCIADOR DE ARQUIVOS, TEMAS E ÍCONES
+# ==============================================================================
+printf "=== [5/7] Instalando rede, Chromium, Orchis GTK e ícones Papirus ===\n"
 apt-get install -y --no-install-recommends \
     network-manager \
     network-manager-gnome \
@@ -86,11 +108,12 @@ apt-get install -y --no-install-recommends \
     librsvg2-common \
     gtk2-engines-murrine
 
+# Habilita gerenciamento total das interfaces pelo NetworkManager
 if [ -f /etc/NetworkManager/NetworkManager.conf ]; then
     sed -i 's/managed=false/managed=true/g' /etc/NetworkManager/NetworkManager.conf
 fi
 
-# Configura o LightDM para mostrar lista de usuários e usar Orchis + Papirus
+# Configura LightDM: lista de usuários visível + tema Orchis-Dark e Papirus-Dark
 mkdir -p /etc/lightdm/lightdm.conf.d
 cat << 'EOF' > /etc/lightdm/lightdm.conf.d/01-usuarios.conf
 [Seat:*]
@@ -108,11 +131,17 @@ EOF
 systemctl enable NetworkManager
 systemctl enable lightdm
 
-printf "=== [6/7] Configurando ambiente gráfico, pastas e temas do usuário ===\n"
+
+# ==============================================================================
+# BLOCO 6: CONFIGURAÇÃO DO PERFIL DO USUÁRIO (TEMAS, PASTAS, MENU E PAINEL)
+# ==============================================================================
+printf "=== [6/7] Configurando ambiente gráfico do usuário ===\n"
 USUARIO=$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd)
 
 if [ -n "$USUARIO" ]; then
     HOME_DIR=$(eval echo "~$USUARIO")
+
+    # --- SUB-BLOCO 6.1: Criação de diretórios e pastas padrão pt_BR ---
     mkdir -p "$HOME_DIR/.config/openbox"
     mkdir -p "$HOME_DIR/.config/tint2"
     mkdir -p "$HOME_DIR/.config/jgmenu"
@@ -120,10 +149,9 @@ if [ -n "$USUARIO" ]; then
     mkdir -p "$HOME_DIR/.config/gtk-4.0"
     mkdir -p "$HOME_DIR/.local/share/applications"
 
-    # Cria as pastas padrão do usuário (Downloads, Documentos, Imagens, etc.) em pt_BR
     su - "$USUARIO" -c "LANG=pt_BR.UTF-8 xdg-user-dirs-update --force" || true
 
-    # Tema GTK 3 e GTK 4 padrão (Orchis-Dark + Papirus-Dark)
+    # --- SUB-BLOCO 6.2: Temas GTK 2, GTK 3 e GTK 4 (Orchis-Dark + Papirus-Dark) ---
     cat << 'EOF' > "$HOME_DIR/.config/gtk-3.0/settings.ini"
 [Settings]
 gtk-theme-name=Orchis-Dark
@@ -135,7 +163,6 @@ gtk-application-prefer-dark-theme=1
 EOF
     cp "$HOME_DIR/.config/gtk-3.0/settings.ini" "$HOME_DIR/.config/gtk-4.0/settings.ini"
 
-    # Tema GTK 2 padrão
     cat << 'EOF' > "$HOME_DIR/.gtkrc-2.0"
 gtk-theme-name="Orchis-Dark"
 gtk-icon-theme-name="Papirus-Dark"
@@ -149,7 +176,7 @@ EOF
 export GTK_THEME=Orchis-Dark
 EOF
 
-    # Autostart do Openbox
+    # --- SUB-BLOCO 6.3: Inicialização automática (Autostart) e bordas do Openbox ---
     cat << 'EOF' > "$HOME_DIR/.config/openbox/autostart"
 # Inicia o painel Tint2
 tint2 &
@@ -161,13 +188,12 @@ lxpolkit &
 nm-applet &
 EOF
 
-    # Configura o tema escuro de borda de janela do Openbox (Onyx)
     if [ -f /etc/xdg/openbox/rc.xml ]; then
         cp /etc/xdg/openbox/rc.xml "$HOME_DIR/.config/openbox/rc.xml"
         sed -i 's|<name>Clearlooks</name>|<name>Onyx</name>|g' "$HOME_DIR/.config/openbox/rc.xml"
     fi
 
-    # Menu do Openbox (clique direito na área de trabalho)
+    # --- SUB-BLOCO 6.4: Menu de clique direito do Openbox (pt_BR) ---
     cat << 'EOF' > "$HOME_DIR/.config/openbox/menu.xml"
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
@@ -213,21 +239,7 @@ EOF
 </openbox_menu>
 EOF
 
-    # Oculta itens duplicados/indesejados nos menus XDG (jgmenu, Preferências da Área de Trabalho e Rede duplicada)
-    for app in jgmenu.desktop pcmanfm-desktop-pref.desktop nm-connection-editor.desktop; do
-        if [ -f "/usr/share/applications/$app" ]; then
-            cp "/usr/share/applications/$app" "$HOME_DIR/.local/share/applications/$app"
-            if grep -q "^NoDisplay=" "$HOME_DIR/.local/share/applications/$app"; then
-                sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$HOME_DIR/.local/share/applications/$app"
-            else
-                echo "NoDisplay=true" >> "$HOME_DIR/.local/share/applications/$app"
-            fi
-        fi
-    done
-
-    # Configuração do jgmenu:
-    # - position_mode = fixed + menu_valign = bottom + menu_halign = left: preso no canto inferior esquerdo
-    # - stay_alive = 0: recalcula a resolução da tela a cada abertura sem desalinhar
+    # --- SUB-BLOCO 6.5: Configuração visual e itens do jgmenu ---
     cat << 'EOF' > "$HOME_DIR/.config/jgmenu/jgmenurc"
 stay_alive          = 0
 tint2_look          = 0
@@ -260,7 +272,6 @@ color_sep_fg        = #383838 100
 csv_cmd             = apps
 EOF
 
-    # Atalhos principais fixos no topo do jgmenu
     cat << 'EOF' > "$HOME_DIR/.config/jgmenu/prepend.csv"
 Terminal,lxterminal,utilities-terminal
 Navegador Web,chromium,chromium
@@ -268,7 +279,6 @@ Gerenciador de Arquivos,pcmanfm,system-file-manager
 ^sep()
 EOF
 
-    # Opções de sistema fixas no rodapé do jgmenu
     cat << 'EOF' > "$HOME_DIR/.config/jgmenu/append.csv"
 ^sep()
 Resolução de Tela,lxrandr,preferences-desktop-display
@@ -279,7 +289,33 @@ Reiniciar,systemctl reboot,system-reboot
 Desligar,systemctl poweroff,system-shutdown
 EOF
 
-    # Painel Tint2 moderno: botão de Menu preso no canto esquerdo + barra de tarefas apenas com ícones
+    # --- SUB-BLOCO 6.6: Checagem automática contra ícones/apps duplicados no menu ---
+    OCULTAR_APPS="jgmenu.desktop pcmanfm-desktop-pref.desktop"
+
+    for cmd in $(awk -F',' 'NF >= 2 && $1 !~ /^\^/ {print $2}' "$HOME_DIR/.config/jgmenu/prepend.csv" "$HOME_DIR/.config/jgmenu/append.csv" | awk '{print $1}' | sort -u); do
+        case "$cmd" in
+            openbox|systemctl) continue ;;
+        esac
+        for desktop_file in /usr/share/applications/*.desktop; do
+            [ -f "$desktop_file" ] || continue
+            if grep -Eq "^Exec=(.*/)?${cmd}(\s|$)" "$desktop_file"; then
+                OCULTAR_APPS="$OCULTAR_APPS $(basename "$desktop_file")"
+            fi
+        done
+    done
+
+    for app in $(printf "%s\n" $OCULTAR_APPS | sort -u); do
+        if [ -f "/usr/share/applications/$app" ]; then
+            cp "/usr/share/applications/$app" "$HOME_DIR/.local/share/applications/$app"
+            if grep -q "^NoDisplay=" "$HOME_DIR/.local/share/applications/$app"; then
+                sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$HOME_DIR/.local/share/applications/$app"
+            else
+                printf "\nNoDisplay=true\n" >> "$HOME_DIR/.local/share/applications/$app"
+            fi
+        fi
+    done
+
+    # --- SUB-BLOCO 6.7: Painel Tint2 (botão Menu à esquerda + barra só de ícones) ---
     cat << 'EOF' > "$HOME_DIR/.config/tint2/tint2rc"
 # Backgrounds
 rounded = 0
@@ -307,7 +343,7 @@ panel_position = bottom center horizontal
 panel_layer = top
 panel_monitor = all
 
-# Botão de Menu (encostado no canto esquerdo, alinhado com o jgmenu)
+# Botão de Menu (alinhado no canto inferior esquerdo com o jgmenu)
 button = new
 button_text = ☰ Menu
 button_tooltip = Abrir menu de aplicativos
@@ -344,7 +380,7 @@ clock_padding = 8 2
 clock_background_id = 0
 EOF
 
-    # Atualiza banco de aplicativos e caches de ícones SVG/PNG
+    # --- SUB-BLOCO 6.8: Atualização de caches e permissões do usuário ---
     update-desktop-database /usr/share/applications 2>/dev/null || true
     su - "$USUARIO" -c "update-desktop-database ~/.local/share/applications" 2>/dev/null || true
     gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark 2>/dev/null || true
@@ -355,11 +391,15 @@ EOF
     printf "=== Perfil configurado com sucesso para: %s ===\n" "$USUARIO"
 fi
 
+
+# ==============================================================================
+# BLOCO 7: LIMPEZA FINAL DE PACOTES E CACHE
+# ==============================================================================
 printf "=== [7/7] Limpando cache de pacotes ===\n"
 apt-get autoremove -y -qq
 apt-get clean
 
 printf "\n=================================================================\n"
-printf "Instalação concluída!\n"
+printf "Instalação concluída com sucesso!\n"
 printf "Reinicie o sistema digitando: reboot\n"
 printf "=================================================================\n"
