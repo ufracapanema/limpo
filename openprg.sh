@@ -49,6 +49,8 @@ executar_apt() {
   local pct=0 msg_apt=""
   local filled empty bar space
 
+  # Desativa temporariamente o pipefail para capturar o codigo de saida real do apt
+  set +o pipefail
   apt-get -o APT::Status-Fd=3 "$@" 3>&1 1>>"$LOG_FILE" 2>>"$LOG_FILE" | \
   while IFS=: read -r status pkg percent detalhe; do
     if [[ "$status" == "pmstatus" || "$status" == "dlstatus" ]]; then
@@ -66,8 +68,13 @@ executar_apt() {
         "$bar" "$space" "$pct" "$msg_apt"
     fi
   done
+  local apt_status=${PIPESTATUS[0]}
+  set -o pipefail
 
   printf "\r\033[K"
+  if [[ "$apt_status" -ne 0 ]]; then
+    erro "Falha ao executar apt-get $*. Veja o final do log: tail -n 20 $LOG_FILE"
+  fi
   [[ -n "$desc" ]] && ok "$desc" || true
 }
 
@@ -103,11 +110,12 @@ main() {
     lightdm \
     lightdm-gtk-greeter \
     network-manager \
-    network-manager-gnome \
+    network-manager-applet \
     pulseaudio \
     pavucontrol \
     gvfs-backends \
-    policykit-1-gnome \
+    polkitd \
+    lxpolkit \
     dbus-x11 \
     git \
     curl \
