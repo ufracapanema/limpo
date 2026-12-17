@@ -1,30 +1,101 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Script de pós-instalação Debian Mínimo -> Escritório (XFCE)
-# Visual inspirado no layout clássico do Windows XP (Orchis + Papirus)
-# Suíte Office: ONLYOFFICE via Flatpak (Flathub)
+# Debian Minimo -> Escritorio (XFCE)
+# Visual inspirado no layout classico do Windows XP (Orchis-Light + Papirus)
+# Suite Office: ONLYOFFICE via Flatpak (Flathub)
 # ==============================================================================
 
 set -euo pipefail
 
-# Verifica se está rodando como root
-if [[ "$EUID" -ne 0 ]]; then
-    echo "Execute este script como root (ou com sudo)."
-    exit 1
-fi
+# Cores e estilos ANSI
+C_RESET='\033[0m'
+C_BOLD='\033[1m'
+C_DIM='\033[2m'
+C_AZUL='\033[38;5;39m'
+C_CIANO='\033[38;5;45m'
+C_VERDE='\033[38;5;82m'
+C_AMARELO='\033[38;5;220m'
+C_VERMELHO='\033[38;5;196m'
 
-# Descobre o usuário padrão que chamou o sudo (para aplicar as configurações visuais)
-TARGET_USER="${SUDO_USER:-$(id -un 1000 2>/dev/null || echo "")}"
-if [[ -z "$TARGET_USER" ]]; then
-    read -rp "Digite o nome do usuário de escritório para aplicar o visual: " TARGET_USER
-fi
-TARGET_HOME="$(eval echo ~"$TARGET_USER")"
+LOG_FILE="/var/log/instalar-escritorio-xfce.log"
+ETAPA_ATUAL=0
+ETAPA_TOTAL=8
 
-echo ">>> [1/7] Atualizando repositórios e o sistema..."
-apt-get update && apt-get upgrade -y
+trap 'printf "\r\033[K"; echo -e "\n${C_VERMELHO}${C_BOLD}✖ Erro na linha $LINENO.${C_RESET} Ultimas linhas do log (${LOG_FILE}):\n"; tail -n 15 "$LOG_FILE" >&2 2>/dev/null || true' ERR
 
-echo ">>> [2/7] Instalando XFCE mínimo, LightDM e servidor gráfico..."
-apt-get install -y --no-install-recommends \
+banner() {
+  clear 2>/dev/null || true
+  echo -e "${C_AZUL}${C_BOLD}"
+  echo "  ╭──────────────────────────────────────────────────────╮"
+  echo "  │       DEBIAN MINIMO • XFCE ESCRITORIO                │"
+  echo "  │   Orchis-Light • Papirus • ONLYOFFICE (Flatpak)      │"
+  echo "  ╰──────────────────────────────────────────────────────╯"
+  echo -e "${C_RESET}"
+}
+
+etapa() {
+  ETAPA_ATUAL=$((ETAPA_ATUAL + 1))
+  echo -e "\n${C_AZUL}${C_BOLD}[${ETAPA_ATUAL}/${ETAPA_TOTAL}]${C_RESET} ${C_BOLD}$*${C_RESET}"
+  echo "=== [$(date +%H:%M:%S)] $* ===" >> "$LOG_FILE"
+}
+
+ok()    { echo -e "  ${C_VERDE}✔${C_RESET} $*"; }
+info()  { echo -e "  ${C_CIANO}•${C_RESET} ${C_DIM}$*${C_RESET}"; }
+aviso() { echo -e "  ${C_AMARELO}▲${C_RESET} ${C_AMARELO}$*${C_RESET}"; }
+erro()  { echo -e "\n  ${C_VERMELHO}${C_BOLD}✖ [ERRO]${C_RESET} $*\n" >&2; exit 1; }
+
+executar_apt() {
+  local desc="$1"; shift
+  local pct=0 msg_apt=""
+  local filled empty bar space
+
+  apt-get -o APT::Status-Fd=3 "$@" 3>&1 1>>"$LOG_FILE" 2>>"$LOG_FILE" | \
+  while IFS=: read -r status pkg percent detalhe; do
+    if [[ "$status" == "pmstatus" || "$status" == "dlstatus" ]]; then
+      pct="${percent%.*}"
+      [[ "$pct" =~ ^[0-9]+$ ]] || continue
+      (( pct > 100 )) && pct=100
+
+      filled=$(( pct / 5 ))
+      empty=$(( 20 - filled ))
+      printf -v bar "%${filled}s" ""; bar="${bar// /█}"
+      printf -v space "%${empty}s" ""; space="${space// /░}"
+
+      msg_apt="${detalhe:0:35}"
+      printf "\r  ${C_CIANO}[%s%s]${C_RESET} ${C_BOLD}%3d%%${C_RESET} ${C_DIM}%-35s${C_RESET}" \
+        "$bar" "$space" "$pct" "$msg_apt"
+    fi
+  done
+
+  printf "\r\033[K"
+  [[ -n "$desc" ]] && ok "$desc" || true
+}
+
+main() {
+  [[ $EUID -eq 0 ]] || erro "Execute este script como root ou com sudo: sudo bash $0"
+
+  : > "$LOG_FILE"
+  export DEBIAN_FRONTEND=noninteractive
+
+  local TARGET_USER="${1:-${SUDO_USER:-$(id -un 1000 2>/dev/null || echo "")}}"
+  if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
+    read -rp "  Digite o nome do usuario de escritorio para aplicar o visual: " TARGET_USER
+  fi
+  id "$TARGET_USER" &>/dev/null || erro "O usuario '$TARGET_USER' nao existe."
+
+  local TARGET_HOME
+  TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+
+  banner
+  info "Usuario alvo: ${C_BOLD}$TARGET_USER${C_RESET} ($TARGET_HOME)"
+  info "Log detalhado: $LOG_FILE"
+
+  etapa "Atualizando repositorios e o sistema"
+  executar_apt "Lista de pacotes atualizada" update
+  executar_apt "Sistema atualizado" upgrade -y
+
+  etapa "Instalando XFCE minimo, LightDM e servidor grafico"
+  executar_apt "Base grafica, XFCE e LightDM instalados" install -y --no-install-recommends \
     xorg \
     xfce4 \
     xfce4-goodies \
@@ -45,8 +116,8 @@ apt-get install -y --no-install-recommends \
     gtk2-engines-murrine \
     gtk2-engines-pixbuf
 
-echo ">>> [3/7] Instalando pacotes essenciais de escritório (PT-BR) e Flatpak..."
-apt-get install -y \
+  etapa "Instalando pacotes essenciais de escritorio (PT-BR) e Flatpak"
+  executar_apt "Aplicativos de escritorio, CUPS, Papirus e Flatpak instalados" install -y \
     flatpak \
     firefox-esr \
     firefox-esr-l10n-pt-br \
@@ -64,25 +135,32 @@ apt-get install -y \
     fonts-noto-core \
     papirus-icon-theme
 
-echo ">>> [4/7] Configurando Flathub e instalando ONLYOFFICE..."
-flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install -y flathub org.onlyoffice.desktopeditors
+  etapa "Configurando Flathub e instalando ONLYOFFICE"
+  info "Adicionando repositorio Flathub..."
+  flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >> "$LOG_FILE" 2>&1
+  info "Baixando e instalando ONLYOFFICE Desktop Editors (pode levar alguns minutos)..."
+  flatpak install -y flathub org.onlyoffice.desktopeditors >> "$LOG_FILE" 2>&1
+  ok "ONLYOFFICE instalado via Flatpak"
 
-echo ">>> [5/7] Baixando e instalando o Orchis GTK Theme..."
-TMP_DIR="$(mktemp -d)"
-git clone --depth=1 https://github.com/vinceliuice/Orchis-theme.git "$TMP_DIR/Orchis-theme"
-"$TMP_DIR/Orchis-theme/install.sh" -d /usr/share/themes -t default -c light --tweaks solid
-rm -rf "$TMP_DIR"
+  etapa "Baixando e instalando o Orchis GTK Theme"
+  local TMP_DIR
+  TMP_DIR="$(mktemp -d)"
+  info "Clonando repositorio Orchis-theme..."
+  git clone --depth=1 https://github.com/vinceliuice/Orchis-theme.git "$TMP_DIR/Orchis-theme" >> "$LOG_FILE" 2>&1
+  info "Instalando tema Orchis-Light em /usr/share/themes..."
+  "$TMP_DIR/Orchis-theme/install.sh" -d /usr/share/themes -t default -c light --tweaks solid >> "$LOG_FILE" 2>&1
+  rm -rf "$TMP_DIR"
+  ok "Orchis GTK Theme instalado"
 
-echo ">>> [6/7] Configurando LightDM (lista de usuários + tema Orchis + Papirus)..."
-mkdir -p /etc/lightdm/lightdm.conf.d
-cat > /etc/lightdm/lightdm.conf.d/50-escritorio.conf << 'EOF'
+  etapa "Configurando LightDM (lista de usuarios + Orchis + Papirus)"
+  mkdir -p /etc/lightdm/lightdm.conf.d
+  cat > /etc/lightdm/lightdm.conf.d/50-escritorio.conf << 'EOF'
 [Seat:*]
 greeter-session=lightdm-gtk-greeter
 greeter-hide-users=false
 EOF
 
-cat > /etc/lightdm/lightdm-gtk-greeter.conf << 'EOF'
+  cat > /etc/lightdm/lightdm-gtk-greeter.conf << 'EOF'
 [greeter]
 theme-name=Orchis-Light
 icon-theme-name=Papirus
@@ -93,16 +171,12 @@ show-clock=true
 clock-format=%H:%M
 indicators=~host;~spacer;~clock;~spacer;~session;~power
 EOF
+  ok "LightDM configurado com tema Orchis-Light e lista de usuarios visivel"
 
-echo ">>> Habilitando serviços essenciais..."
-systemctl enable NetworkManager
-systemctl enable cups
-systemctl enable lightdm
+  etapa "Aplicando visual estilo Windows XP (barra inferior + Orchis + Papirus)"
+  mkdir -p "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml"
 
-echo ">>> [7/7] Aplicando visual estilo Windows XP (barra inferior + Orchis + Papirus)..."
-mkdir -p "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml"
-
-cat > "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml" << 'EOF'
+  cat > "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xsettings" version="1.0">
   <property name="Net" type="empty">
@@ -118,7 +192,7 @@ cat > "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml" << '
 </channel>
 EOF
 
-cat > "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml" << 'EOF'
+  cat > "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfwm4" version="1.0">
   <property name="general" type="empty">
@@ -130,7 +204,7 @@ cat > "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml" << 'EOF'
 </channel>
 EOF
 
-cat > "$TARGET_HOME/.config/xfce4/xfce-perchannel-xml/xfce4-panel.xml" << 'EOF'
+  cat > "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfce4-panel" version="1.0">
   <property name="configver" type="int" value="2"/>
@@ -169,16 +243,20 @@ cat > "$TARGET_HOME/.config/xfce4/xfce-perchannel-xml/xfce4-panel.xml" << 'EOF'
 </channel>
 EOF
 
-# Garante o caminho correto da pasta xfconf
-mkdir -p "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml"
-mv "$TARGET_HOME/.config/xfce4/xfce-perchannel-xml/xfce4-panel.xml" "$TARGET_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
-rmdir "$TARGET_HOME/.config/xfce4/xfce-perchannel-xml" 2>/dev/null || true
+  chown -R "$TARGET_USER:$TARGET_USER" "$TARGET_HOME/.config/xfce4"
+  ok "Painel inferior, Orchis-Light e icones Papirus configurados"
 
-# Ajusta permissões do usuário
-chown -R "$TARGET_USER:$TARGET_USER" "$TARGET_HOME/.config/xfce4"
+  etapa "Habilitando servicos do sistema e limpando cache"
+  systemctl enable NetworkManager cups lightdm >> "$LOG_FILE" 2>&1
+  systemctl set-default graphical.target >> "$LOG_FILE" 2>&1
+  apt-get autoremove --purge -y >> "$LOG_FILE" 2>&1 || true
+  apt-get clean >> "$LOG_FILE" 2>&1
+  ok "Servicos ativados e cache limpo"
 
-echo "=================================================================="
-echo " Instalação concluída com sucesso!"
-echo " ONLYOFFICE instalado via Flatpak (Flathub)."
-echo " Reinicie o computador com: sudo reboot"
-echo "=================================================================="
+  echo -e "\n${C_VERDE}${C_BOLD}  ╭──────────────────────────────────────────────────────╮"
+  echo -e "  │  ✔ INSTALACAO XFCE ESCRITORIO CONCLUIDA!             │"
+  echo -e "  │    Reinicie o sistema com: sudo reboot               │"
+  echo -e "  ╰──────────────────────────────────────────────────────╯${C_RESET}\n"
+}
+
+main "$@"
