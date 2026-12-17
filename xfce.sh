@@ -339,10 +339,10 @@ cat > "$XML/xfce4-desktop.xml" << 'EOF'
 </channel>
 EOF
 
-# --- 7.4: Barra de tarefas (travada com locked="true" + kioskrc) ---
+# --- 7.4: Barra de tarefas (corrigido: sem locked="*" que travava o carregamento) ---
 cat > "$XML/xfce4-panel.xml" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
-<channel name="xfce4-panel" version="1.0" locked="*" unlocked="root">
+<channel name="xfce4-panel" version="1.0">
   <property name="configver" type="int" value="2"/>
   <property name="panels" type="array">
     <value type="int" value="1"/>
