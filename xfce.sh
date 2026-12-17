@@ -6,8 +6,6 @@
 # ==============================================================================
 set -e
 
-# Tudo fica dentro de main(): com "curl | sh", se o download cortar no meio,
-# nada é executado.
 main() {
 
 export DEBIAN_FRONTEND=noninteractive
@@ -46,7 +44,7 @@ printf "O ambiente será configurado para o usuário: %s\n" "$USUARIO"
 # ==============================================================================
 # BLOCO 1: REPOSITÓRIOS E ATUALIZAÇÃO
 # ==============================================================================
-printf "\n=== [1/7] Configurando repositórios e atualizando o sistema ===\n"
+printf "\n=== [1/8] Configurando repositórios e atualizando o sistema ===\n"
 COMP="main contrib non-free non-free-firmware"
 
 if [ -f /etc/apt/sources.list ]; then
@@ -70,14 +68,27 @@ apt-get upgrade -y
 
 
 # ==============================================================================
-# BLOCO 2: IDIOMA pt_BR E TECLADO ABNT2
+# BLOCO 2: IDIOMA pt_BR TOTAL E TECLADO ABNT2
 # ==============================================================================
-printf "\n=== [2/7] Configurando idioma pt_BR.UTF-8 e teclado ABNT2 ===\n"
-apt-get install -y --no-install-recommends locales keyboard-configuration console-setup
+printf "\n=== [2/8] Configurando idioma pt_BR.UTF-8 completo e teclado ABNT2 ===\n"
+apt-get install -y --no-install-recommends \
+    locales keyboard-configuration console-setup hunspell-pt-br
 
 sed -i 's/^# *pt_BR.UTF-8/pt_BR.UTF-8/' /etc/locale.gen
-locale-gen
-update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en
+locale-gen pt_BR.UTF-8
+update-locale LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en
+
+cat > /etc/default/locale << 'EOF'
+LANG=pt_BR.UTF-8
+LC_ALL=pt_BR.UTF-8
+LANGUAGE=pt_BR:pt:en
+EOF
+
+cat > /etc/environment << 'EOF'
+LANG=pt_BR.UTF-8
+LC_ALL=pt_BR.UTF-8
+LANGUAGE=pt_BR:pt:en
+EOF
 
 cat > /etc/default/keyboard << 'EOF'
 XKBMODEL="abnt2"
@@ -90,21 +101,50 @@ setupcon -k --force || true
 
 
 # ==============================================================================
-# BLOCO 3: XORG, FIRMWARE E PLYMOUTH
+# BLOCO 3: DETECÇÃO DE HARDWARE (CPU/GPU) E DRIVERS
 # ==============================================================================
-printf "\n=== [3/7] Instalando Xorg, firmware e Plymouth ===\n"
+printf "\n=== [3/8] Detectando processador e placa de vídeo ===\n"
 apt-get install -y --no-install-recommends \
-    xserver-xorg xserver-xorg-input-libinput x11-xserver-utils xinit \
+    pciutils xserver-xorg xserver-xorg-input-libinput x11-xserver-utils xinit \
     libgl1-mesa-dri dbus-x11 dbus-user-session libpam-systemd polkitd pkexec \
     systemd-timesyncd ca-certificates curl sudo \
     firmware-linux firmware-misc-nonfree firmware-iwlwifi firmware-realtek \
     firmware-atheros firmware-brcm80211 firmware-amd-graphics firmware-sof-signed \
     plymouth plymouth-themes desktop-base
 
+# Processador
+CPU_MODEL=$(awk -F: '/model name/ {print $2; exit}' /proc/cpuinfo | sed 's/^ *//')
+printf " -> Processador detectado: %s\n" "${CPU_MODEL:-desconhecido}"
 if grep -q GenuineIntel /proc/cpuinfo; then
-    apt-get install -y intel-microcode
+    printf " -> Instalando microcode Intel...\n"
+    apt-get install -y --no-install-recommends intel-microcode
 elif grep -q AuthenticAMD /proc/cpuinfo; then
-    apt-get install -y amd64-microcode
+    printf " -> Instalando microcode AMD...\n"
+    apt-get install -y --no-install-recommends amd64-microcode
+fi
+
+# Placa de Vídeo (GPU)
+GPU_INFO=$(lspci -nn | grep -iE 'vga|3d|display' || true)
+printf " -> Placa(s) de vídeo detectada(s):\n%s\n" "${GPU_INFO:-Nenhuma detectada via PCI}"
+
+if echo "$GPU_INFO" | grep -iq 'nvidia'; then
+    printf " -> GPU NVIDIA detectada. Instalando drivers proprietários e headers...\n"
+    apt-get install -y --no-install-recommends \
+        linux-headers-$(uname -r) nvidia-driver nvidia-settings mesa-vulkan-drivers || {
+            printf "    AVISO: Falha ao instalar nvidia-driver específico, mantendo driver padrão.\n"
+        }
+fi
+
+if echo "$GPU_INFO" | grep -iqE 'amd|ati|radeon'; then
+    printf " -> GPU AMD detectada. Instalando drivers Mesa/Vulkan/VA-API...\n"
+    apt-get install -y --no-install-recommends \
+        firmware-amd-graphics mesa-vulkan-drivers mesa-va-drivers libglx-mesa0
+fi
+
+if echo "$GPU_INFO" | grep -iq 'intel'; then
+    printf " -> GPU Intel detectada. Instalando drivers de aceleração de vídeo/Vulkan...\n"
+    apt-get install -y --no-install-recommends \
+        intel-media-va-driver-non-free mesa-vulkan-drivers libglx-mesa0
 fi
 
 if [ -f /etc/default/grub ]; then
@@ -122,9 +162,9 @@ fi
 
 
 # ==============================================================================
-# BLOCO 4: XFCE MÍNIMO, TEMAS E LIGHTDM
+# BLOCO 4: XFCE MÍNIMO, TEMAS GLOBAIS (PAPIRUS) E LIGHTDM
 # ==============================================================================
-printf "\n=== [4/7] Instalando XFCE, temas e LightDM ===\n"
+printf "\n=== [4/8] Instalando XFCE, temas e LightDM ===\n"
 apt-get install -y --no-install-recommends \
     xfce4-session xfwm4 xfdesktop4 xfce4-settings xfce4-panel xfconf \
     xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin \
@@ -135,13 +175,34 @@ apt-get install -y --no-install-recommends \
     xdg-user-dirs xdg-utils desktop-file-utils at-spi2-core \
     lightdm lightdm-gtk-greeter accountsservice
 
+# Tema de ícones Papirus-Dark e Arc-Dark como padrão global do sistema (GTK3/GTK2)
+mkdir -p /etc/gtk-3.0 /etc/xdg/gtk-3.0
+cat > /etc/gtk-3.0/settings.ini << EOF
+[Settings]
+gtk-theme-name=$TEMA_GTK
+gtk-icon-theme-name=$TEMA_ICONES
+gtk-font-name=DejaVu Sans 10
+gtk-application-prefer-dark-theme=1
+EOF
+cp /etc/gtk-3.0/settings.ini /etc/xdg/gtk-3.0/settings.ini
+
+cat > /etc/gtkrc << EOF
+gtk-theme-name="$TEMA_GTK"
+gtk-icon-theme-name="$TEMA_ICONES"
+gtk-font-name="DejaVu Sans 10"
+EOF
+
+# Garante que o cache do tema Papirus-Dark esteja atualizado
+gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark || true
+
 
 # ==============================================================================
-# BLOCO 5: REDE, ÁUDIO, IMPRESSÃO, PROGRAMAS, FLATPAK E ONLYOFFICE
+# BLOCO 5: REDE, BLUETOOTH, ÁUDIO, IMPRESSÃO, PROGRAMAS, FLATPAK E ONLYOFFICE
 # ==============================================================================
-printf "\n=== [5/7] Instalando programas, Flatpak e OnlyOffice ===\n"
+printf "\n=== [5/8] Instalando rede, Bluetooth, programas, Flatpak e OnlyOffice ===\n"
 apt-get install -y --no-install-recommends \
     network-manager network-manager-gnome wpasupplicant iw \
+    bluez blueman libspa-0.2-bluetooth \
     pipewire-audio pavucontrol rtkit alsa-utils \
     cups cups-filters cups-pk-helper system-config-printer printer-driver-all \
     ipp-usb avahi-daemon libnss-mdns \
@@ -185,10 +246,21 @@ chown -R lightdm:lightdm /var/lib/lightdm/.cache
 
 
 # ==============================================================================
-# BLOCO 6: PERFIL DO USUÁRIO (VISUAL WINDOWS XP)
+# BLOCO 6: BLOQUEIO DA BARRA DE TAREFAS (KIOSK)
 # ==============================================================================
-printf "\n=== [6/7] Configurando o XFCE de %s ===\n" "$USUARIO"
-usermod -aG sudo,video,input,audio,lpadmin "$USUARIO"
+printf "\n=== [6/8] Bloqueando edição da barra de tarefas para usuários comuns ===\n"
+mkdir -p /etc/xdg/xfce4/kiosk
+cat > /etc/xdg/xfce4/kiosk/kioskrc << 'EOF'
+[xfce4-panel]
+CustomizePanel=root
+EOF
+
+
+# ==============================================================================
+# BLOCO 7: PERFIL DO USUÁRIO (VISUAL WINDOWS XP)
+# ==============================================================================
+printf "\n=== [7/8] Configurando o XFCE de %s ===\n" "$USUARIO"
+usermod -aG sudo,video,input,audio,lpadmin,bluetooth "$USUARIO"
 
 CFG="$HOME_DIR/.config"
 XML="$CFG/xfce4/xfconf/xfce-perchannel-xml"
@@ -196,9 +268,24 @@ if [ -d "$CFG/xfce4" ]; then
     mv "$CFG/xfce4" "$CFG/xfce4.bak.$(date +%Y%m%d-%H%M%S)"
 fi
 mkdir -p "$XML" "$CFG/xfce4/panel/launcher-4" "$CFG/xfce4/panel/launcher-5" \
-    "$CFG/autostart" "$CFG/picom" "$HOME_DIR/.local/bin"
+    "$CFG/autostart" "$CFG/picom" "$CFG/gtk-3.0" "$HOME_DIR/.local/bin"
 
-# --- 6.1: Tema, ícones e fonte ---
+# Força pt_BR e Papirus na sessão do usuário
+cat > "$HOME_DIR/.xprofile" << 'EOF'
+export LANG=pt_BR.UTF-8
+export LC_ALL=pt_BR.UTF-8
+export LANGUAGE=pt_BR:pt:en
+EOF
+
+cat > "$CFG/gtk-3.0/settings.ini" << EOF
+[Settings]
+gtk-theme-name=$TEMA_GTK
+gtk-icon-theme-name=$TEMA_ICONES
+gtk-font-name=DejaVu Sans 10
+gtk-application-prefer-dark-theme=1
+EOF
+
+# --- 7.1: Tema, ícones e fonte ---
 cat > "$XML/xsettings.xml" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xsettings" version="1.0">
@@ -212,7 +299,7 @@ cat > "$XML/xsettings.xml" << EOF
 </channel>
 EOF
 
-# --- 6.2: Janelas (botões à direita, como no XP) ---
+# --- 7.2: Janelas (botões à direita, como no XP) ---
 cat > "$XML/xfwm4.xml" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfwm4" version="1.0">
@@ -226,7 +313,7 @@ cat > "$XML/xfwm4.xml" << EOF
 </channel>
 EOF
 
-# --- 6.3: Ícones da área de trabalho ---
+# --- 7.3: Ícones da área de trabalho ---
 cat > "$XML/xfce4-desktop.xml" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfce4-desktop" version="1.0">
@@ -242,8 +329,7 @@ cat > "$XML/xfce4-desktop.xml" << 'EOF'
 </channel>
 EOF
 
-# --- 6.4: Barra de tarefas ---
-# Iniciar | mostrar área de trabalho | atalhos | janelas | bandeja | relógio
+# --- 7.4: Barra de tarefas (travada via position-locked e kioskrc) ---
 cat > "$XML/xfce4-panel.xml" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfce4-panel" version="1.0">
@@ -325,7 +411,7 @@ EOF
 cp /usr/share/applications/firefox-esr.desktop "$CFG/xfce4/panel/launcher-4/"
 cp /usr/share/applications/thunar.desktop "$CFG/xfce4/panel/launcher-5/"
 
-# --- 6.5: Picom (cantos arredondados sem pontas pretas) ---
+# --- 7.5: Picom (cantos arredondados sem pontas pretas) ---
 if systemd-detect-virt --vm --quiet; then
     BACKEND="xrender"
 else
@@ -373,8 +459,7 @@ Exec=lxpolkit
 OnlyShowIn=XFCE;
 EOF
 
-# --- 6.6: Papel de parede do Debian (aplicado só no primeiro login) ---
-# O XFCE guarda o wallpaper por nome de monitor, que só existe com o X aberto.
+# --- 7.6: Papel de parede do Debian (aplicado só no primeiro login) ---
 cat > "$HOME_DIR/.local/bin/wallpaper-inicial.sh" << EOF
 #!/bin/sh
 sleep 4
@@ -395,17 +480,15 @@ Exec="$HOME_DIR/.local/bin/wallpaper-inicial.sh"
 OnlyShowIn=XFCE;
 EOF
 
-chown -R "$USUARIO:$GRUPO" "$CFG" "$HOME_DIR/.local"
+chown -R "$USUARIO:$GRUPO" "$CFG" "$HOME_DIR/.local" "$HOME_DIR/.xprofile"
 su - "$USUARIO" -c "LANG=pt_BR.UTF-8 xdg-user-dirs-update --force" || true
 
 
 # ==============================================================================
-# BLOCO 7: SERVIÇOS, REDE E LIMPEZA
+# BLOCO 8: SERVIÇOS, REDE E LIMPEZA
 # ==============================================================================
-printf "\n=== [7/7] Ativando serviços e limpando ===\n"
+printf "\n=== [8/8] Ativando serviços e limpando ===\n"
 
-# O NetworkManager ignora interfaces listadas em /etc/network/interfaces.
-# Só libera se não houver IP fixo. Vale a partir do próximo boot.
 IFACES=/etc/network/interfaces
 if [ -f "$IFACES" ]; then
     if grep -Eq '^[[:space:]]*iface .* static' "$IFACES"; then
@@ -421,7 +504,7 @@ EOF
     fi
 fi
 
-systemctl enable NetworkManager lightdm cups avahi-daemon systemd-timesyncd
+systemctl enable NetworkManager bluetooth lightdm cups avahi-daemon systemd-timesyncd
 systemctl set-default graphical.target
 
 apt-get autoremove -y
@@ -440,5 +523,4 @@ printf "=================================================================\n"
 
 }
 
-# </dev/null impede que apt, flatpak etc. "comam" o resto do script vindo do pipe
 main "$@" </dev/null
