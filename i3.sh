@@ -23,7 +23,7 @@ main() {
     i3-wm i3lock suckless-tools \
     rofi polybar sakura \
     nitrogen picom dunst libnotify-bin \
-    lxappearance policykit-1-gnome
+    lxappearance lxpolkit
 
   echo "=== 3. Áudio (PipeWire) e Rede (NetworkManager) ==="
   sudo apt install -y \
