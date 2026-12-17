@@ -88,9 +88,9 @@ apt-get install -y --no-install-recommends \
 
 
 # ==============================================================================
-# BLOCO 5: REDE, NAVEGADOR, TEMAS, COMPACTADORES, DISCOS E CONFIGURAÇÃO LIGHTDM
+# BLOCO 5: REDE, APPS BASE, ENERGIA, FLATPAK/FLATHUB, ONLYOFFICE E LIGHTDM
 # ==============================================================================
-printf "=== [5/7] Instalando rede, Chromium, temas, Xarchiver, discos e LightDM ===\n"
+printf "=== [5/7] Instalando rede, Chromium, temas, Xarchiver, discos, energia e Flatpak ===\n"
 apt-get install -y --no-install-recommends \
     network-manager \
     network-manager-gnome \
@@ -115,6 +115,9 @@ apt-get install -y --no-install-recommends \
     xz-utils \
     bzip2 \
     zstd \
+    xfce4-power-manager \
+    upower \
+    flatpak \
     lxpolkit \
     fonts-dejavu-core \
     orchis-gtk-theme \
@@ -124,6 +127,11 @@ apt-get install -y --no-install-recommends \
     gtk2-engines-murrine \
     curl \
     sudo
+
+# Configura o repositório Flathub e instala o OnlyOffice Desktop Editors
+printf "=== Configurando Flathub e instalando OnlyOffice ===\n"
+flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install -y --noninteractive flathub org.onlyoffice.desktopeditors
 
 # Habilita gerenciamento total das interfaces pelo NetworkManager
 if [ -f /etc/NetworkManager/NetworkManager.conf ]; then
@@ -214,6 +222,9 @@ tint2 &
 # Agente de autenticação (montagem de discos e rede)
 lxpolkit &
 
+# Controle de energia e ícone de bateria (se houver)
+xfce4-power-manager &
+
 # Ícone do gerenciador de rede na bandeja
 nm-applet &
 EOF
@@ -229,6 +240,9 @@ EOF
     <item label="Navegador Web">
       <action name="Execute"><command>chromium</command></action>
     </item>
+    <item label="OnlyOffice">
+      <action name="Execute"><command>flatpak run org.onlyoffice.desktopeditors</command></action>
+    </item>
     <item label="Gerenciador de Arquivos">
       <action name="Execute"><command>pcmanfm</command></action>
     </item>
@@ -239,6 +253,9 @@ EOF
     <menu id="config-menu" label="Configurações">
       <item label="Resolução de Tela">
         <action name="Execute"><command>lxrandr</command></action>
+      </item>
+      <item label="Energia e Bateria">
+        <action name="Execute"><command>xfce4-power-manager-settings</command></action>
       </item>
       <item label="Conexões de Rede">
         <action name="Execute"><command>nm-connection-editor</command></action>
@@ -364,7 +381,7 @@ element-text {
 }
 EOF
 
-    # --- SUB-BLOCO 6.6: Painel Tint2 (Botão Menu Rofi + Barra só de Ícones + Bandeja + Relógio) ---
+    # --- SUB-BLOCO 6.6: Painel Tint2 (Menu Rofi + Tarefas + Bandeja + Bateria + Relógio) ---
     cat << 'EOF' > "$HOME_DIR/.config/tint2/tint2rc"
 # Backgrounds
 rounded = 0
@@ -383,7 +400,7 @@ background_color = #333333 100
 border_color = #333333 100
 
 # Panel
-panel_items = PTSC
+panel_items = PTSBC
 panel_size = 100% 34
 panel_margin = 0 0
 panel_padding = 4 2 4
@@ -423,6 +440,21 @@ mouse_middle = close
 systray_padding = 6 4 6
 systray_background_id = 0
 systray_icon_size = 18
+
+# Battery (exibida automaticamente apenas se o computador tiver bateria)
+battery_tooltip = 1
+battery_low_status = 15
+battery_low_cmd = xfce4-power-manager-settings
+battery_full_cmd =
+bat1_font = DejaVu Sans Bold 9
+bat2_font = DejaVu Sans 7
+battery_font_color = #ffffff 100
+bat1_format = %p
+bat2_format = %s
+battery_padding = 6 2
+battery_background_id = 0
+battery_hide = 101
+battery_lclick_command = xfce4-power-manager-settings
 
 # Clock
 time1_format = %H:%M
@@ -464,6 +496,6 @@ apt-get autoremove -y -qq
 apt-get clean
 
 printf "\n=================================================================\n"
-printf "Instalação Xorg + Openbox + Rofi concluída com sucesso!\n"
+printf "Instalação Xorg + Openbox + Rofi + Flatpak concluída!\n"
 printf "Reinicie o sistema digitando: reboot\n"
 printf "=================================================================\n"
