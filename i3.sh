@@ -219,7 +219,7 @@ font pango:Hack 10
 
 # Inicia aplicativos essenciais com a sessão
 exec --no-startup-id dex --autostart --environment i3
-exec --no-startup-id /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1
+exec --no-startup-id lxpolkit
 exec --no-startup-id nm-applet
 exec --no-startup-id xfce4-power-manager
 exec --no-startup-id picom -b
