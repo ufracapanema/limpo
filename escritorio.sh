@@ -3,11 +3,11 @@ set -euo pipefail
 
 # ==============================================================================
 # Debian 13 (Trixie) - Desktop Mínimo de Escritório (Openbox + Tint2 + LXDE)
-# Execução segura via internet, função main() e barra de progresso gráfica.
+# Execução segura via internet, função main() e barra de progresso animada.
 # ==============================================================================
 
 LOG_FILE="/var/log/debian13-minimo-desktop.log"
-TOTAL_STEPS=10
+TOTAL_STEPS=9
 CURRENT_STEP=0
 
 # Cores simples para interface
@@ -19,13 +19,13 @@ C_RED="\e[31m"
 C_DIM="\e[2m"
 
 # ------------------------------------------------------------------------------
-# Barra de progresso visual (estilo apt)
+# Barra de progresso animada por etapa (0% -> 100% + check ✓)
 # ------------------------------------------------------------------------------
-progress_bar() {
-  local step="$1"
+draw_bar() {
+  local pct="$1"
   local label="$2"
-  local pct=$(( step * 100 / TOTAL_STEPS ))
-  local width=36
+  local spin="${3:-}"
+  local width=32
   local filled=$(( pct * width / 100 ))
   local empty=$(( width - filled ))
 
@@ -33,32 +33,57 @@ progress_bar() {
   bar_fill=$(printf "%${filled}s" "" | tr ' ' '#')
   bar_empty=$(printf "%${empty}s" "" | tr ' ' '-')
 
-  printf "\r\e[2K${C_BLUE}[${bar_fill}${bar_empty}]${C_RESET} ${C_BOLD}%3d%%${C_RESET} %s" "$pct" "$label"
+  printf "\r\e[2K${C_BLUE}[${bar_fill}${bar_empty}]${C_RESET} ${C_BOLD}%3d%%${C_RESET} %s %s" "$pct" "$spin" "$label"
 }
 
 run_step() {
   local label="$1"
   shift
   CURRENT_STEP=$(( CURRENT_STEP + 1 ))
-  progress_bar "$CURRENT_STEP" "$label..."
+
+  local step_tag="[${CURRENT_STEP}/${TOTAL_STEPS}] ${label}"
+  local spin_chars='|/-\'
+  local i=0
+  local pct=0
+
+  # Registra no log e executa a etapa em segundo plano
   {
     echo ""
-    echo "=== [$CURRENT_STEP/$TOTAL_STEPS] $label ==="
-    "$@"
-  } >>"$LOG_FILE" 2>&1
-  progress_bar "$CURRENT_STEP" "$label [OK]"
-  echo ""
-}
+    echo "=== ${step_tag} ==="
+  } >>"$LOG_FILE"
 
-on_error() {
-  local exit_code=$?
-  local line_no=$1
-  echo ""
-  echo -e "${C_RED}${C_BOLD}Erro na linha ${line_no} (código ${exit_code}). A instalação foi interrompida.${C_RESET}"
-  echo -e "${C_DIM}Verifique os detalhes no log: ${LOG_FILE}${C_RESET}"
-  exit "$exit_code"
+  ( "$@" ) >>"$LOG_FILE" 2>&1 &
+  local pid=$!
+
+  # Enquanto o comando estiver rodando, anima de 0% até 95%
+  while kill -0 "$pid" 2>/dev/null; do
+    local s="${spin_chars:i%4:1}"
+    draw_bar "$pct" "$step_tag" "$s"
+    sleep 0.25
+    i=$(( i + 1 ))
+
+    # Avança mais rápido no começo e desacelera perto de 95% até terminar
+    if (( pct < 70 )); then
+      pct=$(( pct + 2 ))
+    elif (( pct < 95 && i % 4 == 0 )); then
+      pct=$(( pct + 1 ))
+    fi
+  done
+
+  # Confere se terminou sem erro
+  local status=0
+  wait "$pid" || status=$?
+
+  if [[ $status -eq 0 ]]; then
+    local full_bar
+    full_bar=$(printf "%32s" "" | tr ' ' '#')
+    printf "\r\e[2K${C_GREEN}[${full_bar}]${C_RESET} ${C_BOLD}100%%${C_RESET} ${C_GREEN}✓${C_RESET} %s\n" "$step_tag"
+  else
+    printf "\r\e[2K${C_RED}[✗] FALHOU${C_RESET} %s (código %d)\n" "$step_tag" "$status"
+    echo -e "${C_DIM}Verifique os detalhes no log: ${LOG_FILE}${C_RESET}"
+    exit "$status"
+  fi
 }
-trap 'on_error $LINENO' ERR
 
 # ------------------------------------------------------------------------------
 # Verificações iniciais e usuário alvo
@@ -520,9 +545,6 @@ main() {
   run_step "Configurando Openbox, Tint2 e GTK"       step_configure_openbox_tint2_gtk
   run_step "Limpando cache e pacotes órfãos"         step_cleanup
 
-  CURRENT_STEP=$TOTAL_STEPS
-  progress_bar "$CURRENT_STEP" "Concluído!"
-  echo ""
   echo ""
   echo -e "${C_GREEN}${C_BOLD}Instalação finalizada com sucesso!${C_RESET}"
   echo -e "Reinicie a máquina (${C_BOLD}sudo reboot${C_RESET}) para entrar no novo ambiente."
