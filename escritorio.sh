@@ -3,86 +3,38 @@ set -euo pipefail
 
 # ==============================================================================
 # Debian 13 (Trixie) - Desktop Mínimo de Escritório (Openbox + Tint2 + LXDE)
-# Execução segura via internet, função main() e barra de progresso animada.
+# Saída padrão em tempo real (sem barra falsa) e função main().
 # ==============================================================================
 
 LOG_FILE="/var/log/debian13-minimo-desktop.log"
 TOTAL_STEPS=9
 CURRENT_STEP=0
 
-# Cores simples para interface
+# Cores simples para os cabeçalhos das etapas
 C_RESET="\e[0m"
 C_BOLD="\e[1m"
 C_BLUE="\e[34m"
 C_GREEN="\e[32m"
 C_RED="\e[31m"
-C_DIM="\e[2m"
 
-# ------------------------------------------------------------------------------
-# Barra de progresso animada por etapa (0% -> 100% + check ✓)
-# ------------------------------------------------------------------------------
-draw_bar() {
-  local pct="$1"
-  local label="$2"
-  local spin="${3:-}"
-  local width=32
-  local filled=$(( pct * width / 100 ))
-  local empty=$(( width - filled ))
-
-  local bar_fill bar_empty
-  bar_fill=$(printf "%${filled}s" "" | tr ' ' '#')
-  bar_empty=$(printf "%${empty}s" "" | tr ' ' '-')
-
-  printf "\r\e[2K${C_BLUE}[${bar_fill}${bar_empty}]${C_RESET} ${C_BOLD}%3d%%${C_RESET} %s %s" "$pct" "$spin" "$label"
+on_error() {
+  local exit_code=$?
+  local line_no=$1
+  echo ""
+  echo -e "${C_RED}${C_BOLD}[✗] ERRO na linha ${line_no} (código ${exit_code}). A instalação foi interrompida.${C_RESET}"
+  echo -e "Consulte o log em: ${LOG_FILE}"
+  exit "$exit_code"
 }
+trap 'on_error $LINENO' ERR
 
 run_step() {
   local label="$1"
   shift
   CURRENT_STEP=$(( CURRENT_STEP + 1 ))
-
-  local step_tag="[${CURRENT_STEP}/${TOTAL_STEPS}] ${label}"
-  local spin_chars='|/-\'
-  local i=0
-  local pct=0
-
-  # Registra no log e executa a etapa em segundo plano
-  {
-    echo ""
-    echo "=== ${step_tag} ==="
-  } >>"$LOG_FILE"
-
-  ( "$@" ) >>"$LOG_FILE" 2>&1 &
-  local pid=$!
-
-  # Enquanto o comando estiver rodando, anima de 0% até 95%
-  while kill -0 "$pid" 2>/dev/null; do
-    local s="${spin_chars:i%4:1}"
-    draw_bar "$pct" "$step_tag" "$s"
-    sleep 0.25
-    i=$(( i + 1 ))
-
-    # Avança mais rápido no começo e desacelera perto de 95% até terminar
-    if (( pct < 70 )); then
-      pct=$(( pct + 2 ))
-    elif (( pct < 95 && i % 4 == 0 )); then
-      pct=$(( pct + 1 ))
-    fi
-  done
-
-  # Confere se terminou sem erro
-  local status=0
-  wait "$pid" || status=$?
-
-  if [[ $status -eq 0 ]]; then
-    local full_bar
-    full_bar=$(printf "%32s" "" | tr ' ' '#')
-    printf "\r\e[2K${C_GREEN}[${full_bar}]${C_RESET} ${C_BOLD}100%%${C_RESET} ${C_GREEN}✓${C_RESET} %s\n" "$step_tag"
-  else
-    printf "\r\e[2K${C_RED}[✗] FALHOU${C_RESET} %s (código %d)\n" "$step_tag" "$status"
-    echo -e "${C_DIM}Verifique os detalhes no log: ${LOG_FILE}${C_RESET}"
-    exit "$status"
-  fi
+  echo ""
+  echo -e "${C_BLUE}${C_BOLD}===> [${CURRENT_STEP}/${TOTAL_STEPS}] ${label}${C_RESET}"
+  "$@"
+  echo -e "${C_GREEN}${C_BOLD}[✓] [${CURRENT_STEP}/${TOTAL_STEPS}] ${label} concluído.${C_RESET}"
 }
 
 # ------------------------------------------------------------------------------
@@ -114,7 +66,6 @@ check_requirements() {
     exit 1
   fi
 
-  : >"$LOG_FILE"
   detect_target_user
 }
 
@@ -123,7 +74,7 @@ check_requirements() {
 # ------------------------------------------------------------------------------
 step_update_system() {
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -y
+  apt-get update
   apt-get full-upgrade -y
 }
 
@@ -240,7 +191,6 @@ step_configure_jgmenu() {
   local jg_dir="${TARGET_HOME}/.config/jgmenu"
   mkdir -p "$bin_dir" "$jg_dir"
 
-  # Gerador Python: Favoritos no topo + categorias sem duplicatas + sem configs + submenu Configurações + Energia
   cat >"${bin_dir}/jgmenu-limpo.py" <<'PYEOF'
 #!/usr/bin/env python3
 import os
@@ -255,7 +205,6 @@ SEARCH_DIRS = [
     Path.home() / ".local/share/flatpak/exports/share/applications",
 ]
 
-# Ordem de prioridade: um app entra apenas na PRIMEIRA categoria correspondente
 CATEGORY_PRIORITY = [
     ("Office", "Escritório", "applications-office"),
     ("Network", "Internet", "applications-internet"),
@@ -265,13 +214,11 @@ CATEGORY_PRIORITY = [
     ("System", "Sistema", "applications-system"),
 ]
 
-# Categorias de configuração ignoradas no menu principal
 IGNORED_CATEGORIES = {
     "Settings", "DesktopSettings", "HardwareSettings",
     "PackageManager", "X-GNOME-Settings-Panel", "X-LXDE-Settings"
 }
 
-# Oculta do menu principal porque já estão em Favoritos ou no submenu Configurações
 HIDDEN_NAMES = {
     "azote", "lxrandr", "lxappearance", "pavucontrol",
     "system-config-printer", "obconf", "openbox",
@@ -301,7 +248,6 @@ def parse_desktop(path: Path):
     if not name or not exec_cmd:
         return None
 
-    # Limpa placeholders (%U, %f, etc.)
     exec_cmd = re.sub(r"\s+%[fFuUdDnNickvm]", "", exec_cmd).strip()
     cats = {c.strip() for c in cats_raw.split(";") if c.strip()}
     return name, exec_cmd, icon, cats
@@ -323,7 +269,6 @@ def main():
             if name_low in seen_names or any(h in name_low for h in HIDDEN_NAMES):
                 continue
 
-            # Ignora apps que sejam só de configuração
             if cats and cats.issubset(IGNORED_CATEGORIES):
                 continue
             if "Settings" in cats and not (cats & {"Office", "Network", "Graphics", "AudioVideo"}):
@@ -335,31 +280,30 @@ def main():
                     seen_names.add(name_low)
                     break
 
-    # 1) Favoritos no topo (acesso rápido)
+    # Favoritos no topo
     print("Favoritos")
     print("Navegador,firefox-esr,firefox-esr")
     print("Gerenciador de Arquivos,pcmanfm,system-file-manager")
     print("Terminal,lxterminal,utilities-terminal")
     print("^sep()")
 
-    # 2) Categorias principais (sem duplicatas)
+    # Categorias principais
     for key, label, icon in CATEGORY_PRIORITY:
         items = sorted(buckets[key], key=lambda x: x[0].lower())
         if not items:
             continue
         print(f"{label},^checkout({key}),{icon}")
 
-    # 3) Submenu discreto de Configurações (Opção B)
+    # Submenu Configurações (Opção B)
     print("^sep()")
     print("Configurações,^checkout(CONFIG),preferences-system")
 
-    # 4) Botões padrão de energia no rodapé
+    # Botões de energia
     print("^sep()")
     print("Encerrar sessão,openbox --exit,system-log-out")
     print("Reiniciar,systemctl reboot,system-reboot")
     print("Desligar,systemctl poweroff,system-shutdown")
 
-    # Conteúdo das categorias
     for key, label, _ in CATEGORY_PRIORITY:
         items = sorted(buckets[key], key=lambda x: x[0].lower())
         if not items:
@@ -369,7 +313,6 @@ def main():
             safe_name = name.replace(",", " ")
             print(f"{safe_name},{exec_cmd},{icon}")
 
-    # Conteúdo do submenu Configurações
     print("\n^tag(CONFIG)")
     print("Papel de Parede,azote,preferences-desktop-wallpaper")
     print("Monitor e Resolução,lxrandr,video-display")
@@ -404,9 +347,8 @@ step_configure_openbox_tint2_gtk() {
   local gtk3_dir="${TARGET_HOME}/.config/gtk-3.0"
   mkdir -p "$ob_dir" "$t2_dir" "$gtk3_dir"
 
-  # Openbox autostart (sem compositor, sem efeitos)
   cat >"${ob_dir}/autostart" <<'EOF'
-# Papel de parede: usa o escolhido no Azote; se não existir, usa o padrão do Debian 13
+# Papel de parede: Azote ou padrão do Debian 13
 if [ -f "$HOME/.azotebg" ]; then
   sh "$HOME/.azotebg" &
 else
@@ -421,37 +363,32 @@ fi
 # Barra de tarefas
 tint2 &
 
-# Bandeja do sistema (rede e volume)
+# Bandeja do sistema
 nm-applet &
 volumeicon &
 
-# Condicionais: Bluetooth e Bateria
+# Condicionais
 command -v blueman-applet >/dev/null 2>&1 && blueman-applet &
 command -v cbatticon >/dev/null 2>&1 && cbatticon &
 EOF
   chmod +x "${ob_dir}/autostart"
 
-  # Tint2: barra inferior escura, botão jgmenu, janelas abertas, systray e relógio com gsimplecal
   cat >"${t2_dir}/tint2rc" <<'EOF'
-# Fundo da barra
 rounded = 0
 border_width = 0
 background_color = #2f343f 100
 border_color = #404552 100
 
-# Botão normal de janela
 rounded = 2
 border_width = 0
 background_color = #383c4a 100
 border_color = #383c4a 100
 
-# Botão ativo de janela
 rounded = 2
 border_width = 0
 background_color = #5294e2 100
 border_color = #5294e2 100
 
-# Painel
 panel_items = PTSC
 panel_size = 100% 34
 panel_margin = 0 0
@@ -462,7 +399,6 @@ panel_position = bottom center horizontal
 panel_layer = top
 autohide = 0
 
-# Botão Menu (jgmenu)
 button = new
 button_icon = start-here
 button_text = Menu
@@ -472,7 +408,6 @@ button_font_color = #ffffff 100
 button_padding = 6 0
 button_background_id = 0
 
-# Tarefas (janelas abertas)
 taskbar_mode = single_desktop
 taskbar_padding = 4 0 4
 task_icon = 1
@@ -485,13 +420,11 @@ task_active_font_color = #ffffff 100
 task_background_id = 2
 task_active_background_id = 3
 
-# Bandeja do sistema (systray)
 systray_padding = 6 4 6
 systray_background_id = 0
 systray_sort = ascending
 systray_icon_size = 18
 
-# Relógio com calendário popup (gsimplecal)
 time1_format = %H:%M
 time2_format = %d/%m/%Y
 time1_font = Sans Bold 9
@@ -502,7 +435,6 @@ clock_background_id = 0
 clock_lclick_command = gsimplecal
 EOF
 
-  # Tema escuro Arc-Dark + Papirus-Dark (GTK3 e GTK2)
   cat >"${gtk3_dir}/settings.ini" <<'EOF'
 [Settings]
 gtk-theme-name=Arc-Dark
@@ -532,8 +464,7 @@ main() {
   check_requirements
 
   echo -e "${C_BOLD}Instalador Debian 13 Mínimo (Openbox + Tint2 + Apps LXDE)${C_RESET}"
-  echo -e "${C_DIM}Usuário alvo: ${TARGET_USER} | Log: ${LOG_FILE}${C_RESET}"
-  echo ""
+  echo -e "Usuário alvo: ${TARGET_USER} | Log: ${LOG_FILE}"
 
   run_step "Atualizando sistema"                     step_update_system
   run_step "Instalando base gráfica e temas"         step_install_base_desktop
@@ -550,4 +481,5 @@ main() {
   echo -e "Reinicie a máquina (${C_BOLD}sudo reboot${C_RESET}) para entrar no novo ambiente."
 }
 
-main "$@"
+# Salva uma cópia completa no log enquanto exibe tudo na tela
+main "$@" 2>&1 | tee "$LOG_FILE"
