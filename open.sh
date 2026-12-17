@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Debian 13 (Trixie) minimo: LXDE Essencial (Openbox + lxpanel + lxsession + pcmanfm + picom)
+# Debian 13 (Trixie) minimo: lxde-core (--no-install-recommends) + picom
 # pt-BR completo, Arc-Dark, Papirus escuro, deteccao automatica de hardware/VM/notebook
 #
 # Uso via curl (usuario comum com sudo):
@@ -33,7 +33,7 @@ banner() {
   clear 2>/dev/null || true
   echo -e "${C_AZUL}${C_BOLD}"
   echo "  ╭──────────────────────────────────────────────────────╮"
-  echo "  │       DEBIAN 13 (TRIXIE) • LXDE MINIMAL              │"
+  echo "  │       DEBIAN 13 (TRIXIE) • LXDE-CORE MINIMAL         │"
   echo "  │    Arc-Dark • Papirus • Deteccao Automatica HW       │"
   echo "  ╰──────────────────────────────────────────────────────╯"
   echo -e "${C_RESET}"
@@ -330,11 +330,10 @@ main() {
   detectar_hardware
   instalar_drivers_hardware
 
-  etapa "Instalando LXDE essencial (Openbox, lxpanel, lxsession, pcmanfm, LightDM)"
-  executar_apt "Painel LXDE, sessao, gerenciador de desktop e login instalados" install -y --no-install-recommends \
-    openbox obconf lxsession lxsession-logout lxpanel lxmenu-data pcmanfm \
-    lxappearance lxrandr lxtask lxinput lightdm lightdm-gtk-greeter \
-    menu menu-xdg libnotify-bin
+  etapa "Instalando lxde-core enxuto (sem menu Debian) e LightDM"
+  executar_apt "lxde-core, ferramentas essenciais e LightDM instalados" install -y --no-install-recommends \
+    lxde-core obconf lxappearance lxrandr lxtask lxinput \
+    lightdm lightdm-gtk-greeter libnotify-bin
 
   etapa "Instalando gerenciamento de rede e audio compacto (PipeWire)"
   executar_apt "Rede e controle de audio instalados" install -y --no-install-recommends \
@@ -385,8 +384,6 @@ XKBVARIANT=""
 XKBOPTIONS=""
 BACKSPACE="guess"
 EOF
-
-  env LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en update-menus >> "$LOG_FILE" 2>&1 || true
   ok "Localizacao pt-BR completa e teclado ABNT2 definidos"
 
   etapa "Aplicando tema Arc-Dark global (GTK2/3/4, Openbox, LightDM, Chromium)"
@@ -496,14 +493,6 @@ EOF
   ok "Tema $TEMA, icones $ICONES, barra de janela ampliada e LightDM aplicados"
 
   etapa "Configurando ambiente LXDE do usuario ($USUARIO)"
-  # Icone simbolico branco do Debian para o botao do menu do lxpanel
-  mkdir -p /usr/local/share/icons
-  cat > /usr/local/share/icons/debian-branco.svg <<'EOF'
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
-  <path fill="#ffffff" d="M12.6 2.1c-4.7-.4-9.1 2.8-10 7.4-.9 4.5 1.8 9.2 6.2 10.6 1.5.5 3.1.6 4.7.3.4-.1.6-.5.5-.9-.1-.4-.5-.6-.9-.5-1.3.3-2.7.2-4-.2-3.7-1.2-6-5.2-5.2-9 .8-3.9 4.5-6.6 8.5-6.2 3.4.3 6.2 2.9 6.6 6.3.3 2.7-1.1 5.3-3.4 6.6-1.8 1-4 .9-5.6-.3-1.3-1-1.9-2.7-1.5-4.3.3-1.2 1.3-2.2 2.5-2.5 1-.2 2 .1 2.7.8.5.5.7 1.3.5 2-.2.6-.7 1.1-1.3 1.2-.4.1-.7-.2-.8-.5-.1-.3.1-.6.4-.7.2-.1.3-.2.3-.4.1-.2 0-.5-.2-.6-.3-.3-.8-.4-1.2-.3-.6.1-1.1.6-1.2 1.2-.2.9.1 1.8.8 2.3 1.1.8 2.5.9 3.7.2 1.8-1 2.8-3 2.5-5.1-.4-4-3.7-7.1-7.7-7.5z"/>
-</svg>
-EOF
-
   local TMP
   TMP="$(mktemp -d)"
   mkdir -p "$TMP/.config"/{openbox,picom,gtk-3.0,gtk-4.0}
@@ -515,6 +504,29 @@ EOF
   echo "$GTK_INI" > "$TMP/.config/gtk-3.0/settings.ini"
   echo "$GTK_INI" > "$TMP/.config/gtk-4.0/settings.ini"
   echo "$GTK2_RC" > "$TMP/.gtkrc-2.0"
+
+  # Linha inferior azul (ativo) e cinza (inativo) na taskbar do lxpanel estilo tint2
+  cat > "$TMP/.config/gtk-3.0/gtk.css" <<'EOF'
+panel .taskbar button {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  border-bottom: 2px solid rgba(124, 129, 140, 0.85);
+  padding: 2px 6px;
+  margin: 0 2px;
+  box-shadow: none;
+}
+
+panel .taskbar button:checked,
+panel .taskbar button:active {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-bottom: 2px solid #5294e2;
+}
+
+panel .taskbar button:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+EOF
 
   # Configuracao da sessao LXDE (desktop.conf)
   cat > "$TMP/.config/lxsession/LXDE/desktop.conf" <<EOF
@@ -625,7 +637,7 @@ EOF
   <keybind key="W-space"><action name="Execute"><command>lxpanelctl menu</command></action></keybind>\
   <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/lxde-rc.xml"
 
-  # Painel nativo do LXDE (lxpanel): Menu Debian + Atalhos + Janelas + Tray + Volume + Bateria + Relogio
+  # Painel nativo do LXDE (lxpanel): Icone padrao LXDE + Atalhos + Taskbar + Tray + Volume + Bateria + Relogio
   cat > "$TMP/.config/lxpanel/LXDE/panels/panel" <<'EOF'
 Global {
   edge=bottom
@@ -644,13 +656,12 @@ Global {
   usefontsize=1
   fontsize=10
   background=0
-  iconsize=22
+  iconsize=24
 }
 
 Plugin {
   type=menu
   Config {
-    image=/usr/local/share/icons/debian-branco.svg
     system {
     }
     separator {
@@ -685,7 +696,7 @@ Plugin {
 Plugin {
   type=space
   Config {
-    Size=6
+    Size=8
   }
 }
 
@@ -759,7 +770,7 @@ EOF
   for g in audio video netdev lpadmin plugdev render; do
     getent group "$g" >/dev/null && usermod -aG "$g" "$USUARIO"
   done
-  ok "Arquivos do LXDE, lxpanel, pcmanfm, Openbox e picom gravados"
+  ok "Arquivos do lxde-core, lxpanel, pcmanfm, Openbox e picom gravados"
 
   etapa "Configurando tela de boot (Plymouth)"
   configurar_plymouth
@@ -788,7 +799,7 @@ EOF
   ok "Cache limpo"
 
   echo -e "\n${C_VERDE}${C_BOLD}  ╭──────────────────────────────────────────────────────╮"
-  echo -e "  │  ✔ INSTALACAO LXDE CONCLUIDA COM SUCESSO!            │"
+  echo -e "  │  ✔ INSTALACAO LXDE-CORE CONCLUIDA COM SUCESSO!       │"
   echo -e "  │    Reinicie o sistema com: systemctl reboot          │"
   echo -e "  ╰──────────────────────────────────────────────────────╯${C_RESET}\n"
 }
