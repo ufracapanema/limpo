@@ -1,828 +1,266 @@
 #!/usr/bin/env bash
-# Debian 13 (Trixie) minimo: lxde-core (--no-install-recommends) + picom
-# pt-BR enxuto, Arc-Dark, Papirus escuro, deteccao automatica de hardware/VM/notebook
-#
-# Uso via curl (usuario comum com sudo):
-#   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash
-#
-# Uso via curl (logado como root ou forcando usuario):
-#   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash -s -- SEU_USUARIO
-#
-# Apenas Plymouth:
-#   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash -s -- --plymouth
-
 set -euo pipefail
 
-# Cores e estilos ANSI
-C_RESET='\033[0m'
-C_BOLD='\033[1m'
-C_DIM='\033[2m'
-C_AZUL='\033[38;5;39m'
-C_CIANO='\033[38;5;45m'
-C_VERDE='\033[38;5;82m'
-C_AMARELO='\033[38;5;220m'
-C_VERMELHO='\033[38;5;196m'
+# ------------------------------------------------------------------------------
+# 1. Verificação de privilégios
+# ------------------------------------------------------------------------------
+if [ "$EUID" -ne 0 ]; then
+  if command -v sudo >/dev/null 2>&1; then
+    SUDO="sudo"
+  else
+    echo "Erro: execute como root (#) ou instale o sudo." >&2
+    exit 1
+  fi
+else
+  SUDO=""
+fi
 
-LOG_FILE="/var/log/instalar-lxde.log"
-ETAPA_ATUAL=0
-ETAPA_TOTAL=14
+export DEBIAN_FRONTEND=noninteractive
 
-trap 'printf "\r\033[K"; echo -e "\n${C_VERMELHO}${C_BOLD}✖ Erro na linha $LINENO.${C_RESET} Ultimas linhas do log (${LOG_FILE}):\n"; tail -n 15 "$LOG_FILE" >&2 2>/dev/null || true' ERR
+echo "==> Atualizando lista de pacotes e sistema..."
+$SUDO apt-get update -y
+$SUDO apt-get upgrade -y
 
-banner() {
-  clear 2>/dev/null || true
-  echo -e "${C_AZUL}${C_BOLD}"
-  echo "  ╭──────────────────────────────────────────────────────╮"
-  echo "  │       DEBIAN 13 (TRIXIE) • LXDE-CORE MINIMAL         │"
-  echo "  │    Arc-Dark • Papirus • Deteccao Automatica HW       │"
-  echo "  ╰──────────────────────────────────────────────────────╯"
-  echo -e "${C_RESET}"
-}
+# ------------------------------------------------------------------------------
+# 2. Pacotes base: LXDE-core, Xorg, LightDM, áudio, rede, sudo, navegador
+# ------------------------------------------------------------------------------
+echo "==> Instalando lxde-core, navegador e componentes básicos..."
+$SUDO apt-get install -y --no-install-recommends \
+  sudo \
+  lxde-core \
+  xorg \
+  lightdm \
+  lightdm-gtk-greeter \
+  network-manager \
+  network-manager-gnome \
+  policykit-1 \
+  gvfs \
+  gvfs-backends \
+  pulseaudio \
+  pavucontrol \
+  lxterminal \
+  mousepad \
+  xdg-user-dirs \
+  lxappearance \
+  numix-gtk-theme \
+  papirus-icon-theme \
+  evince \
+  firefox-esr \
+  firefox-esr-l10n-pt-br
 
-etapa() {
-  ETAPA_ATUAL=$((ETAPA_ATUAL + 1))
-  echo -e "\n${C_AZUL}${C_BOLD}[${ETAPA_ATUAL}/${ETAPA_TOTAL}]${C_RESET} ${C_BOLD}$*${C_RESET}"
-  echo "=== [$(date +%H:%M:%S)] $* ===" >> "$LOG_FILE"
-}
+# ------------------------------------------------------------------------------
+# 3. Serviços de impressão (CUPS + drivers + interface gráfica)
+# ------------------------------------------------------------------------------
+echo "==> Instalando serviços de impressão..."
+$SUDO apt-get install -y --no-install-recommends \
+  cups \
+  cups-client \
+  cups-bsd \
+  system-config-printer \
+  foomatic-db \
+  printer-driver-all || true
 
-ok()    { echo -e "  ${C_VERDE}✔${C_RESET} $*"; }
-info()  { echo -e "  ${C_CIANO}•${C_RESET} ${C_DIM}$*${C_RESET}"; }
-aviso() { echo -e "  ${C_AMARELO}▲${C_RESET} ${C_AMARELO}$*${C_RESET}"; }
-erro()  { echo -e "\n  ${C_VERMELHO}${C_BOLD}✖ [ERRO]${C_RESET} $*\n" >&2; exit 1; }
+$SUDO systemctl enable cups || true
 
-# Variaveis globais de hardware
-CPU_VENDOR="desconhecido"
-GPU_VENDORS=""
-VM_TYPE="none"
-TEM_BATERIA="false"
-PLYMOUTH_MODULES=()
+# ------------------------------------------------------------------------------
+# 4. Compactação / descompactação + interface gráfica (Xarchiver)
+# ------------------------------------------------------------------------------
+echo "==> Instalando utilitários de arquivo compactado e Xarchiver..."
+$SUDO apt-get install -y --no-install-recommends \
+  xarchiver \
+  zip \
+  unzip \
+  p7zip-full \
+  tar \
+  gzip \
+  bzip2 \
+  xz-utils \
+  zstd \
+  lz4 \
+  cabextract \
+  cpio \
+  unrar-free || true
 
-executar_apt() {
-  local desc="$1"; shift
-  local pct=0 msg_apt=""
-  local filled empty bar space
+# Tenta instalar o 'unrar' proprietário caso o repositório non-free esteja ativo
+$SUDO apt-get install -y unrar 2>/dev/null || true
 
-  apt-get -o APT::Status-Fd=3 "$@" 3>&1 1>>"$LOG_FILE" 2>>"$LOG_FILE" | \
-  while IFS=: read -r status pkg percent detalhe; do
-    if [[ "$status" == "pmstatus" || "$status" == "dlstatus" ]]; then
-      pct="${percent%.*}"
-      [[ "$pct" =~ ^[0-9]+$ ]] || continue
-      (( pct > 100 )) && pct=100
+# ------------------------------------------------------------------------------
+# 5. Detecção de Máquina Virtual e Geração do Processador
+# ------------------------------------------------------------------------------
+echo "==> Analisando ambiente (VM vs Física) e geração da CPU..."
+VIRT_TYPE="$(systemd-detect-virt 2>/dev/null || echo "none")"
 
-      filled=$(( pct / 5 ))
-      empty=$(( 20 - filled ))
-      printf -v bar "%${filled}s" ""; bar="${bar// /█}"
-      printf -v space "%${empty}s" ""; space="${space// /░}"
+if [ "$VIRT_TYPE" != "none" ]; then
+  echo "--> Máquina virtual detectada: $VIRT_TYPE"
+  case "$VIRT_TYPE" in
+    kvm|qemu)
+      $SUDO apt-get install -y --no-install-recommends qemu-guest-agent spice-vdagent || true
+      ;;
+    vmware)
+      $SUDO apt-get install -y --no-install-recommends open-vm-tools-desktop || true
+      ;;
+    oracle)
+      $SUDO apt-get install -y --no-install-recommends virtualbox-guest-x11 virtualbox-guest-utils || true
+      ;;
+    microsoft)
+      $SUDO apt-get install -y --no-install-recommends hyperv-daemons || true
+      ;;
+    *)
+      echo "--> VM genérica ($VIRT_TYPE): nenhum guest agent específico selecionado."
+      ;;
+  esac
+else
+  echo "--> Máquina física detectada."
+  CPU_VENDOR="$(awk -F: '/vendor_id/{print $2; exit}' /proc/cpuinfo | xargs || echo "unknown")"
+  CPU_FLAGS="$(awk -F: '/flags/{print $2; exit}' /proc/cpuinfo || echo "")"
 
-      msg_apt="${detalhe:0:35}"
-      printf "\r  ${C_CIANO}[%s%s]${C_RESET} ${C_BOLD}%3d%%${C_RESET} ${C_DIM}%-35s${C_RESET}" \
-        "$bar" "$space" "$pct" "$msg_apt"
+  # Instala microcode se disponível nos repositórios (depende de non-free-firmware no Debian)
+  if [ "$CPU_VENDOR" = "GenuineIntel" ]; then
+    echo "--> CPU Intel detectada."
+    $SUDO apt-get install -y intel-microcode 2>/dev/null || true
+  elif [ "$CPU_VENDOR" = "AuthenticAMD" ]; then
+    echo "--> CPU AMD detectada."
+    $SUDO apt-get install -y amd64-microcode 2>/dev/null || true
+  fi
+
+  # Classificação por geração/recursos da CPU usando a flag avx2
+  if echo "$CPU_FLAGS" | grep -qw "avx2"; then
+    echo "--> CPU mais nova (AVX2 suportado): instalando aceleração de vídeo e energia..."
+    $SUDO apt-get install -y --no-install-recommends \
+      mesa-va-drivers \
+      mesa-vulkan-drivers \
+      lm-sensors || true
+    if [ "$CPU_VENDOR" = "GenuineIntel" ]; then
+      $SUDO apt-get install -y --no-install-recommends intel-media-va-driver thermald || true
     fi
-  done
-
-  printf "\r\033[K"
-  [[ -n "$desc" ]] && ok "$desc" || true
-}
-
-instalar() {
-  executar_apt "" install -y --no-install-recommends "$@"
-}
-
-detectar_hardware() {
-  if command -v systemd-detect-virt >/dev/null; then
-    VM_TYPE="$(systemd-detect-virt 2>/dev/null || echo "none")"
-  fi
-
-  if grep -qi "GenuineIntel" /proc/cpuinfo; then
-    CPU_VENDOR="intel"
-  elif grep -qi "AuthenticAMD" /proc/cpuinfo; then
-    CPU_VENDOR="amd"
-  fi
-
-  if ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
-    TEM_BATERIA="true"
-  fi
-
-  local vga_info=""
-  if command -v lspci >/dev/null; then
-    vga_info="$(lspci -nn | grep -iE 'vga|3d|display' || true)"
-  fi
-
-  echo "$vga_info" | grep -qiE 'intel|8086:' && GPU_VENDORS="$GPU_VENDORS intel"
-  echo "$vga_info" | grep -qiE 'amd|ati|radeon|1002:' && GPU_VENDORS="$GPU_VENDORS amd"
-  echo "$vga_info" | grep -qiE 'nvidia|10de:' && GPU_VENDORS="$GPU_VENDORS nvidia"
-  echo "$vga_info" | grep -qiE 'vmware|15ad:' && GPU_VENDORS="$GPU_VENDORS vmware"
-  echo "$vga_info" | grep -qiE 'virtualbox|innotek|80ee:' && GPU_VENDORS="$GPU_VENDORS vbox"
-  echo "$vga_info" | grep -qiE 'virtio|red hat|qemu|bochs|qxl|1af4:|1b36:' && GPU_VENDORS="$GPU_VENDORS qemu"
-  GPU_VENDORS="$(echo "$GPU_VENDORS" | xargs)"
-
-  info "CPU: ${CPU_VENDOR} | Video: ${GPU_VENDORS:-generico} | VM: ${VM_TYPE} | Notebook/Bateria: ${TEM_BATERIA}"
-}
-
-instalar_drivers_hardware() {
-  local pkg_optional=()
-
-  # Microcodigo da CPU (apenas em hardware fisico)
-  if [[ "$VM_TYPE" == "none" ]]; then
-    if [[ "$CPU_VENDOR" == "intel" ]]; then
-      pkg_optional+=(intel-microcode)
-      info "Microcodigo Intel selecionado"
-    elif [[ "$CPU_VENDOR" == "amd" ]]; then
-      pkg_optional+=(amd64-microcode)
-      info "Microcodigo AMD selecionado"
-    fi
-  fi
-
-  # Firmwares gerais de rede e sistema
-  pkg_optional+=(firmware-linux-free firmware-misc-nonfree firmware-iwlwifi \
-                 firmware-realtek firmware-atheros firmware-brcm80211)
-
-  # Drivers de Video
-  if [[ " $GPU_VENDORS " == *" intel "* ]]; then
-    PLYMOUTH_MODULES+=(i915)
-    local cpu_model
-    cpu_model="$(awk -F: '/^model[[:space:]]*:/ {gsub(/ /,"",$2); print $2; exit}' /proc/cpuinfo || echo 0)"
-    if [[ "$cpu_model" -gt 0 && "$cpu_model" -lt 60 ]]; then
-      info "Video Intel antigo (2a/3a geracao): i965-va-driver"
-      pkg_optional+=(i965-va-driver)
-    else
-      info "Video Intel moderno (Broadwell+): intel-media-va-driver"
-      pkg_optional+=(intel-media-va-driver intel-gpu-tools)
-    fi
-  fi
-
-  if [[ " $GPU_VENDORS " == *" amd "* ]]; then
-    info "Video AMD: firmware-amd-graphics + Mesa Vulkan/VA-API"
-    PLYMOUTH_MODULES+=(amdgpu radeon)
-    pkg_optional+=(firmware-amd-graphics libglx-mesa0 mesa-vulkan-drivers mesa-va-drivers mesa-vdpau-drivers)
-  fi
-
-  if [[ " $GPU_VENDORS " == *" nvidia "* ]]; then
-    if apt-cache policy nvidia-driver 2>/dev/null | grep -q 'Candidate: [0-9]'; then
-      info "Video NVIDIA: driver proprietario (non-free ativo)"
-      PLYMOUTH_MODULES+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)
-      pkg_optional+=(nvidia-driver firmware-misc-nonfree)
-    else
-      aviso "Repositorio contrib/non-free nao habilitado para NVIDIA. Usando driver livre Nouveau."
-      PLYMOUTH_MODULES+=(nouveau)
-      pkg_optional+=(xserver-xorg-video-nouveau mesa-vulkan-drivers)
+  else
+    echo "--> CPU mais antiga (sem AVX2): otimizando para baixo consumo de RAM..."
+    $SUDO apt-get install -y --no-install-recommends \
+      zram-tools \
+      libgl1-mesa-dri || true
+    if [ -f /etc/default/zramswap ]; then
+      $SUDO sed -i 's/^#*ALGO=.*/ALGO=lz4/' /etc/default/zramswap || true
+      $SUDO systemctl enable zramswap 2>/dev/null || true
     fi
   fi
+fi
 
-  # Integracao para Maquinas Virtuais
-  if [[ "$VM_TYPE" != "none" ]]; then
-    info "Integracao de Maquina Virtual ($VM_TYPE)"
-    case "$VM_TYPE" in
-      kvm|qemu)
-        PLYMOUTH_MODULES+=(virtio_gpu qxl bochs)
-        pkg_optional+=(qemu-guest-agent spice-vdagent xserver-xorg-video-qxl)
-        ;;
-      oracle|virtualbox)
-        PLYMOUTH_MODULES+=(vboxvideo)
-        pkg_optional+=(virtualbox-guest-x11 virtualbox-guest-utils)
-        ;;
-      vmware)
-        PLYMOUTH_MODULES+=(vmwgfx)
-        pkg_optional+=(open-vm-tools open-vm-tools-desktop)
+# ------------------------------------------------------------------------------
+# 6. Limpeza de temas extras (mantém apenas Numix e Papirus + fallbacks essenciais)
+# ------------------------------------------------------------------------------
+echo "==> Limpando temas GTK/Openbox extras (mantendo apenas Numix)..."
+if [ -d /usr/share/themes ]; then
+  for theme in /usr/share/themes/*; do
+    [ -e "$theme" ] || continue
+    name="$(basename "$theme")"
+    case "$name" in
+      Numix*|Default|Raleigh|Emacs)
         ;;
       *)
-        pkg_optional+=(xserver-xorg-video-fbdev xserver-xorg-video-vesa)
+        $SUDO rm -rf "$theme"
         ;;
     esac
-  fi
-
-  local total_pkgs=${#pkg_optional[@]}
-  local idx=0 pct=0 filled empty bar space
-
-  for p in "${pkg_optional[@]}"; do
-    idx=$((idx + 1))
-    pct=$(( idx * 100 / total_pkgs ))
-    filled=$(( pct / 5 ))
-    empty=$(( 20 - filled ))
-    printf -v bar "%${filled}s" ""; bar="${bar// /█}"
-    printf -v space "%${empty}s" ""; space="${space// /░}"
-
-    printf "\r  ${C_CIANO}[%s%s]${C_RESET} ${C_BOLD}%3d%%${C_RESET} ${C_DIM}Verificando %-24s${C_RESET}" \
-      "$bar" "$space" "$pct" "$p..."
-
-    if ! apt-get install -y --no-install-recommends "$p" >> "$LOG_FILE" 2>&1; then
-      printf "\r\033[K"
-      aviso "Pacote opcional '$p' indisponivel (verifique repositorios non-free-firmware)."
-    fi
   done
+fi
 
-  printf "\r\033[K"
-  ok "Drivers e firmwares aplicados"
-}
-
-configurar_plymouth() {
-  executar_apt "Pacotes do Plymouth e marca d'agua Debian instalados" install -y --no-install-recommends \
-    plymouth plymouth-themes desktop-base initramfs-tools
-
-  for mod in simpledrm "${PLYMOUTH_MODULES[@]}"; do
-    if modinfo "$mod" >/dev/null 2>&1; then
-      grep -qx "$mod" /etc/initramfs-tools/modules 2>/dev/null || echo "$mod" >> /etc/initramfs-tools/modules
-    fi
+echo "==> Limpando temas de ícones extras (mantendo apenas Papirus e fallbacks)..."
+if [ -d /usr/share/icons ]; then
+  for icon in /usr/share/icons/*; do
+    [ -e "$icon" ] || continue
+    name="$(basename "$icon")"
+    case "$name" in
+      Papirus*|hicolor|default|locolor|DMZ-*|Adwaita)
+        ;;
+      *)
+        $SUDO rm -rf "$icon"
+        ;;
+    esac
   done
+fi
 
-  if [[ ! -e /usr/share/plymouth/themes/bgrt/watermark.png ]]; then
-    for wm in \
-      /usr/share/desktop-base/active-theme/plymouth/watermark.png \
-      /usr/share/plymouth/debian-logo.png; do
-      if [[ -f "$wm" ]]; then
-        ln -sf "$wm" /usr/share/plymouth/themes/bgrt/watermark.png
-        break
+# Atualiza cache de ícones do Papirus
+$SUDO gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark 2>/dev/null || true
+
+# ------------------------------------------------------------------------------
+# 7. Define Numix (preferindo escuro) e Papirus-Dark como padrão do sistema
+# ------------------------------------------------------------------------------
+echo "==> Configurando Numix e Papirus-Dark como padrão do sistema..."
+
+# GTK 2 (global)
+$SUDO tee /etc/gtk-2.0/gtkrc >/dev/null <<'EOF'
+gtk-theme-name="Numix"
+gtk-icon-theme-name="Papirus-Dark"
+gtk-font-name="Sans 10"
+gtk-cursor-theme-name="Adwaita"
+EOF
+
+# GTK 3 (global)
+$SUDO mkdir -p /etc/gtk-3.0
+$SUDO tee /etc/gtk-3.0/settings.ini >/dev/null <<'EOF'
+[Settings]
+gtk-theme-name=Numix
+gtk-icon-theme-name=Papirus-Dark
+gtk-application-prefer-dark-theme=1
+gtk-font-name="Sans 10"
+gtk-cursor-theme-name=Adwaita
+EOF
+
+# Openbox (global) — define o tema de janela como Numix
+if [ -f /etc/xdg/openbox/rc.xml ]; then
+  $SUDO sed -i 's|<name>[^<]*</name>|<name>Numix</name>|' /etc/xdg/openbox/rc.xml || true
+fi
+
+# LightDM (tela de login com Numix e Papirus-Dark)
+if [ -f /etc/lightdm/lightdm-gtk-greeter.conf ]; then
+  $SUDO sed -i 's/^#*theme-name=.*/theme-name=Numix/' /etc/lightdm/lightdm-gtk-greeter.conf || true
+  $SUDO sed -i 's/^#*icon-theme-name=.*/icon-theme-name=Papirus-Dark/' /etc/lightdm/lightdm-gtk-greeter.conf || true
+fi
+
+# ------------------------------------------------------------------------------
+# 8. Define Firefox ESR como navegador padrão do sistema
+# ------------------------------------------------------------------------------
+if command -v firefox-esr >/dev/null 2>&1; then
+  $SUDO update-alternatives --set x-www-browser /usr/bin/firefox-esr 2>/dev/null || true
+fi
+
+# ------------------------------------------------------------------------------
+# 9. Usuário no grupo sudo (e lpadmin para gerenciar impressoras)
+# ------------------------------------------------------------------------------
+echo "==> Configurando permissões de usuário..."
+read -rp "Digite o nome do usuário para adicionar aos grupos sudo e lpadmin (Enter para pular): " TARGET_USER < /dev/tty || true
+
+if [ -n "$TARGET_USER" ]; then
+  if id "$TARGET_USER" >/dev/null 2>&1; then
+    $SUDO usermod -aG sudo,lpadmin "$TARGET_USER"
+    echo "Usuário '$TARGET_USER' adicionado aos grupos sudo e lpadmin!"
+
+    USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+    if [ -n "$USER_HOME" ] && [ -d "$USER_HOME" ]; then
+      $SUDO mkdir -p "$USER_HOME/.config/gtk-3.0" "$USER_HOME/.config/openbox"
+      $SUDO cp -f /etc/gtk-3.0/settings.ini "$USER_HOME/.config/gtk-3.0/settings.ini"
+      $SUDO cp -f /etc/gtk-2.0/gtkrc "$USER_HOME/.gtkrc-2.0"
+      if [ -f /etc/xdg/openbox/rc.xml ]; then
+        $SUDO cp -f /etc/xdg/openbox/rc.xml "$USER_HOME/.config/openbox/rc.xml"
       fi
-    done
-  fi
-
-  mkdir -p /etc/initramfs-tools/conf.d
-  echo 'FRAMEBUFFER=y' > /etc/initramfs-tools/conf.d/splash
-
-  if command -v update-grub >/dev/null; then
-    mkdir -p /etc/default/grub.d
-    cat > /etc/default/grub.d/99-plymouth.cfg <<'EOF'
-for _p in quiet splash loglevel=3 vt.global_cursor_default=0; do
-  case " $GRUB_CMDLINE_LINUX_DEFAULT " in
-    *" $_p "*) ;;
-    *) GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT $_p" ;;
-  esac
-done
-GRUB_TIMEOUT=2
-GRUB_TIMEOUT_STYLE=hidden
-GRUB_GFXMODE=auto
-GRUB_GFXPAYLOAD_LINUX=keep
-EOF
-    update-grub >> "$LOG_FILE" 2>&1
-  else
-    aviso "GRUB nao encontrado. Adicione 'quiet splash' ao seu bootloader manualmente."
-  fi
-
-  local tema=bgrt
-  if [[ ! -f /usr/share/plymouth/themes/bgrt/bgrt.plymouth ]]; then
-    tema=spinner
-    aviso "Tema bgrt nao encontrado, usando spinner."
-  fi
-  plymouth-set-default-theme "$tema" >> "$LOG_FILE" 2>&1
-  info "Atualizando initramfs (pode levar alguns segundos)..."
-  update-initramfs -u -k all >> "$LOG_FILE" 2>&1
-  ok "Plymouth configurado (tema: $tema)"
-}
-
-main() {
-  [[ $EUID -eq 0 ]] || erro "Rode com sudo ou como root:  curl -fsSL URL | sudo bash"
-
-  . /etc/os-release
-  [[ "${ID:-}" == debian && "${VERSION_ID:-}" == 13 ]] || erro "Este script foi feito para o Debian 13."
-
-  : > "$LOG_FILE"
-  export DEBIAN_FRONTEND=noninteractive
-
-  # Modo isolado: apenas Plymouth
-  if [[ "${1:-}" == --plymouth ]]; then
-    ETAPA_TOTAL=3
-    banner
-    etapa "Atualizando lista de pacotes"
-    executar_apt "Repositorios atualizados" update
-    instalar pciutils
-
-    etapa "Detectando hardware de video"
-    detectar_hardware
-    [[ " $GPU_VENDORS " == *" intel "* ]] && PLYMOUTH_MODULES+=(i915)
-    [[ " $GPU_VENDORS " == *" amd "* ]] && PLYMOUTH_MODULES+=(amdgpu radeon)
-    [[ " $GPU_VENDORS " == *" nvidia "* ]] && PLYMOUTH_MODULES+=(nvidia nvidia_modeset nvidia_drm nouveau)
-    [[ "$VM_TYPE" == "kvm" || "$VM_TYPE" == "qemu" ]] && PLYMOUTH_MODULES+=(virtio_gpu qxl)
-    [[ "$VM_TYPE" == "vmware" ]] && PLYMOUTH_MODULES+=(vmwgfx)
-    [[ "$VM_TYPE" == "oracle" || "$VM_TYPE" == "virtualbox" ]] && PLYMOUTH_MODULES+=(vboxvideo)
-    ok "Modulos identificados"
-
-    etapa "Configurando tela de inicializacao (Plymouth)"
-    configurar_plymouth
-
-    echo -e "\n${C_VERDE}${C_BOLD}  ✔ Concluido! Reinicie com: systemctl reboot${C_RESET}\n"
-    exit 0
-  fi
-
-  local USUARIO="${1:-${SUDO_USER:-}}"
-  [[ -n "$USUARIO" && "$USUARIO" != root ]] || erro "Informe o usuario:  curl -fsSL URL | sudo bash -s -- SEU_USUARIO"
-  id "$USUARIO" &>/dev/null || erro "O usuario '$USUARIO' nao existe."
-
-  local CASA GRUPO DATA
-  CASA="$(getent passwd "$USUARIO" | cut -d: -f6)"
-  GRUPO="$(id -gn "$USUARIO")"
-  DATA="$(date +%Y%m%d-%H%M%S)"
-
-  banner
-  info "Usuario alvo: ${C_BOLD}$USUARIO${C_RESET} ($CASA)"
-  info "Log detalhado: $LOG_FILE"
-
-  etapa "Atualizando repositorios APT e limpando residuos"
-  executar_apt "Repositorios atualizados" update
-  # Remove pacotes de versoes anteriores caso existam para evitar conflitos
-  apt-get purge -y menu menu-xdg tint2 jgmenu cbatticon >> "$LOG_FILE" 2>&1 || true
-
-  etapa "Instalando base grafica (Xorg + Mesa + Picom)"
-  executar_apt "Servidor grafico e compositor instalados" install -y --no-install-recommends \
-    xserver-xorg-core xserver-xorg-input-libinput xinit x11-xserver-utils x11-utils \
-    libgl1-mesa-dri picom dbus-user-session dbus-x11 polkitd lxpolkit \
-    ca-certificates xdg-utils xdg-user-dirs fonts-dejavu-core fonts-liberation \
-    fonts-noto-color-emoji pciutils
-
-  etapa "Detectando hardware e instalando drivers"
-  detectar_hardware
-  instalar_drivers_hardware
-
-  etapa "Instalando lxde-core enxuto e LightDM"
-  executar_apt "lxde-core, utilitarios essenciais e LightDM instalados" install -y --no-install-recommends \
-    lxde-core obconf lxappearance lxrandr lxtask lxinput \
-    lightdm lightdm-gtk-greeter libnotify-bin
-
-  etapa "Instalando gerenciamento de rede e audio (PipeWire + volumeicon)"
-  executar_apt "Rede e controle de audio instalados" install -y --no-install-recommends \
-    network-manager network-manager-applet nm-connection-editor wpasupplicant wireless-regdb \
-    pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol volumeicon-alsa
-
-  etapa "Instalando suporte a impressoras (CUPS)"
-  executar_apt "Suporte a impressao instalado" install -y \
-    cups cups-client cups-filters system-config-printer cups-pk-helper \
-    printer-driver-all avahi-daemon ipp-usb
-
-  etapa "Instalando aplicativos, compactadores, PDF, discos externos e Chromium"
-  executar_apt "Terminal, Xarchiver, Atril, discos externos e Chromium instalados" install -y --no-install-recommends \
-    xfce4-power-manager upower xfce4-terminal \
-    xarchiver zip unzip p7zip-full unrar-free bzip2 xz-utils zstd tar gzip \
-    ntfs-3g exfatprogs dosfstools mtools \
-    atril gvfs gvfs-backends gvfs-fuse udisks2 \
-    chromium chromium-l10n chromium-sandbox
-
-  etapa "Instalando tema Arc-Dark e icones Papirus"
-  executar_apt "Pacotes visuais instalados" install -y --no-install-recommends \
-    arc-theme papirus-icon-theme adwaita-icon-theme librsvg2-common \
-    gtk2-engines-murrine gnome-themes-extra dconf-cli dconf-gsettings-backend \
-    gsettings-desktop-schemas
-
-  etapa "Configurando idioma pt-BR enxuto e teclado ABNT2"
-  executar_apt "Pacotes de localizacao instalados" install -y --no-install-recommends \
-    locales gettext-base hunspell-pt-br console-setup keyboard-configuration
-  sed -i 's/^# *pt_BR.UTF-8 UTF-8/pt_BR.UTF-8 UTF-8/' /etc/locale.gen
-  grep -q '^pt_BR.UTF-8 UTF-8' /etc/locale.gen || echo 'pt_BR.UTF-8 UTF-8' >> /etc/locale.gen
-  locale-gen >> "$LOG_FILE" 2>&1
-  update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en LC_MESSAGES=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8
-
-  cat > /etc/profile.d/99-locale-ptbr.sh <<'EOF'
-export LANG=pt_BR.UTF-8
-export LANGUAGE=pt_BR:pt:en
-export LC_MESSAGES=pt_BR.UTF-8
-export LC_ALL=pt_BR.UTF-8
-EOF
-  chmod 644 /etc/profile.d/99-locale-ptbr.sh
-
-  cat > /etc/default/keyboard <<'EOF'
-XKBMODEL="abnt2"
-XKBLAYOUT="br"
-XKBVARIANT=""
-XKBOPTIONS=""
-BACKSPACE="guess"
-EOF
-  ok "Localizacao pt-BR e teclado ABNT2 definidos"
-
-  etapa "Aplicando tema Arc-Dark global (GTK2/3/4, Openbox, LightDM, Chromium)"
-  local TEMA=""
-  if [[ -d "/usr/share/themes/Arc-Dark/gtk-3.0" ]]; then
-    TEMA="Arc-Dark"
-  else
-    TEMA="Adwaita-dark"
-    aviso "Arc-Dark nao encontrado, usando Adwaita-dark."
-  fi
-  local ICONES=Papirus-Dark
-
-  local GTK_INI GTK2_RC
-  GTK_INI="[Settings]
-gtk-theme-name=$TEMA
-gtk-icon-theme-name=$ICONES
-gtk-font-name=DejaVu Sans 10
-gtk-application-prefer-dark-theme=1"
-  GTK2_RC="gtk-theme-name=\"$TEMA\"
-gtk-icon-theme-name=\"$ICONES\"
-gtk-font-name=\"DejaVu Sans 10\""
-
-  mkdir -p /etc/gtk-2.0 /etc/gtk-3.0 /etc/gtk-4.0
-  echo "$GTK_INI" > /etc/gtk-3.0/settings.ini
-  echo "$GTK_INI" > /etc/gtk-4.0/settings.ini
-  echo "$GTK2_RC" > /etc/gtk-2.0/gtkrc
-
-  mkdir -p /etc/dconf/profile /etc/dconf/db/local.d
-  [[ -f /etc/dconf/profile/user ]] || printf 'user-db:user\nsystem-db:local\n' > /etc/dconf/profile/user
-  cat > /etc/dconf/db/local.d/00-tema <<EOF
-[org/gnome/desktop/interface]
-color-scheme='prefer-dark'
-gtk-theme='$TEMA'
-icon-theme='$ICONES'
-EOF
-  dconf update
-
-  mkdir -p /etc/chromium.d
-  echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --force-dark-mode"' > /etc/chromium.d/modo-escuro
-
-  # LightDM: tema Arc-Dark + lista de usuarios visivel + sessao LXDE padrao
-  mkdir -p /etc/lightdm/lightdm.conf.d /etc/lightdm/lightdm-gtk-greeter.conf.d
-  cat > /etc/lightdm/lightdm.conf.d/50-usuarios.conf <<'EOF'
-[Seat:*]
-greeter-hide-users=false
-user-session=LXDE
-EOF
-
-  cat > /etc/lightdm/lightdm-gtk-greeter.conf.d/50-tema.conf <<EOF
-[greeter]
-theme-name=$TEMA
-icon-theme-name=$ICONES
-background=#2f343f
-EOF
-
-  # Tema Openbox escuro alinhado ao Arc-Dark com barra de titulo mais alta
-  mkdir -p /usr/share/themes/Openbox-Escuro/openbox-3
-  cat > /usr/share/themes/Openbox-Escuro/openbox-3/themerc <<'EOF'
-border.width: 1
-padding.width: 8
-padding.height: 8
-window.handle.width: 0
-window.client.padding.width: 0
-window.client.padding.height: 0
-window.active.border.color: #262b33
-window.inactive.border.color: #22262e
-window.active.client.color: #383c4a
-window.inactive.client.color: #2f343f
-window.active.title.bg: flat solid
-window.active.title.bg.color: #2f343f
-window.inactive.title.bg: flat solid
-window.inactive.title.bg.color: #262b33
-window.active.label.bg: parentrelative
-window.inactive.label.bg: parentrelative
-window.active.label.text.color: #d3dae3
-window.inactive.label.text.color: #7c818c
-window.label.text.justify: center
-window.active.button.*.bg: parentrelative
-window.inactive.button.*.bg: parentrelative
-window.active.button.*.image.color: #d3dae3
-window.inactive.button.*.image.color: #7c818c
-menu.border.width: 1
-menu.border.color: #262b33
-menu.title.bg: flat solid
-menu.title.bg.color: #2f343f
-menu.title.text.color: #5294e2
-menu.items.bg: flat solid
-menu.items.bg.color: #2f343f
-menu.items.text.color: #d3dae3
-menu.items.disabled.text.color: #7c818c
-menu.items.active.bg: flat solid
-menu.items.active.bg.color: #5294e2
-menu.items.active.text.color: #ffffff
-menu.separator.color: #383c4a
-osd.border.width: 1
-osd.border.color: #262b33
-osd.bg: flat solid
-osd.bg.color: #2f343f
-osd.label.bg: parentrelative
-osd.label.text.color: #d3dae3
-EOF
-
-  # Remove os temas extras do Openbox para deixar apenas Openbox-Escuro no obconf
-  find /usr/share/themes -mindepth 2 -maxdepth 2 -type d -name "openbox-3" \
-    ! -path "/usr/share/themes/Openbox-Escuro/openbox-3" -exec rm -rf {} +
-
-  ok "Tema $TEMA, icones $ICONES, barra de janela ampliada e LightDM aplicados"
-
-  etapa "Configurando ambiente LXDE do usuario ($USUARIO)"
-  local TMP
-  TMP="$(mktemp -d)"
-  mkdir -p "$TMP/.config"/{openbox,picom,volumeicon,gtk-3.0,gtk-4.0}
-  mkdir -p "$TMP/.config/lxsession/LXDE"
-  mkdir -p "$TMP/.config/lxpanel/LXDE/panels"
-  mkdir -p "$TMP/.config/pcmanfm/LXDE"
-  mkdir -p "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml"
-
-  echo "$GTK_INI" > "$TMP/.config/gtk-3.0/settings.ini"
-  echo "$GTK_INI" > "$TMP/.config/gtk-4.0/settings.ini"
-  echo "$GTK2_RC" > "$TMP/.gtkrc-2.0"
-
-  # Estilo GTK3 do lxpanel: fundo escuro, area de janelas e linha inferior azul/cinza estilo tint2
-  cat > "$TMP/.config/gtk-3.0/gtk.css" <<'EOF'
-panel,
-panel widget,
-panel box {
-  background-color: transparent;
-}
-
-/* Botoes das janelas abertas na barra de tarefas */
-panel box > button.toggle,
-panel box > widget > button.toggle {
-  background-image: none;
-  background-color: rgba(47, 52, 63, 0.90);
-  border: none;
-  border-radius: 0;
-  border-bottom: 2px solid rgba(124, 129, 140, 0.85);
-  padding: 2px 7px;
-  margin: 0 2px;
-  box-shadow: none;
-}
-
-/* Aplicativo ativo em foco (linha azul embaixo) */
-panel box > button.toggle:checked,
-panel box > widget > button.toggle:checked {
-  background-image: none;
-  background-color: rgba(255, 255, 255, 0.10);
-  border-bottom: 2px solid #5294e2;
-}
-
-panel box > button.toggle:hover,
-panel box > widget > button.toggle:hover {
-  background-image: none;
-  background-color: rgba(255, 255, 255, 0.14);
-}
-EOF
-
-  # Configuracao da sessao LXDE (desktop.conf)
-  cat > "$TMP/.config/lxsession/LXDE/desktop.conf" <<EOF
-[Session]
-window_manager=openbox-lxde
-windows_manager/command=openbox
-windows_manager/session=LXDE
-panel/command=lxpanel
-panel/session=LXDE
-file_manager/command=pcmanfm
-file_manager/session=LXDE
-polkit/command=lxpolkit
-
-[GTK]
-sNet/ThemeName=$TEMA
-sNet/IconThemeName=$ICONES
-sGtk/FontName=DejaVu Sans 10
-iGtk/ColorScheme=
-iNet/EnableEventSounds=0
-iNet/EnableInputFeedbackSounds=0
-EOF
-
-  # Autostart limpo: lxsession ja carrega /etc/xdg/autostart (nm-applet, volumeicon, xfce4-power-manager)
-  cat > "$TMP/.config/lxsession/LXDE/autostart" <<'EOF'
-@lxpanel --profile LXDE
-@pcmanfm --desktop --profile LXDE
-@picom --config ~/.config/picom/picom.conf -b
-EOF
-
-  # Configuracao do volumeicon: clique esquerdo abre pavucontrol (PipeWire)
-  cat > "$TMP/.config/volumeicon/volumeicon" <<'EOF'
-[StatusIcon]
-stepsize=5
-onclick=pavucontrol
-lclick_command=pavucontrol
-mclick_command=
-use_horizontal_slider=false
-show_sound_level=true
-hotkey_up=XF86AudioRaiseVolume
-hotkey_down=XF86AudioLowerVolume
-hotkey_mute=XF86AudioMute
-use_gtk_theme=true
-EOF
-
-  # Configuracao do PCManFM Desktop (fundo escuro solido limpo + montagem automatica)
-  cat > "$TMP/.config/pcmanfm/LXDE/desktop-items-0.conf" <<'EOF'
-[*]
-wallpaper_mode=color
-wallpaper_common=1
-desktop_bg=#2f343f
-desktop_fg=#d3dae3
-desktop_shadow=#22262e
-desktop_font=DejaVu Sans 10
-show_wm_menu=0
-sort=mtime;ascending;
-show_documents=0
-show_trash=0
-show_mounts=1
-EOF
-
-  cat > "$TMP/.config/pcmanfm/LXDE/pcmanfm.conf" <<'EOF'
-[config]
-bm_open_method=0
-
-[volume]
-mount_on_startup=1
-mount_removable=1
-autorun=1
-
-[ui]
-always_show_tabs=0
-max_tab_chars=32
-win_width=860
-win_height=560
-splitter_pos=180
-media_in_new_tab=0
-desktop_folder_new_win=0
-change_tab_on_drop=1
-close_on_unmount=1
-focus_previous=0
-side_pane_mode=places
-view_mode=icon
-show_hidden=0
-sort=name;ascending;
-toolbar=newtab;navigation;home;
-show_statusbar=1
-pathbar_mode_buttons=0
-EOF
-
-  # Desativa o tray icon escuro do xfce4-power-manager (plugin nativo batt do lxpanel assume)
-  cat > "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml" <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<channel name="xfce4-power-manager" version="1.0">
-  <property name="xfce4-power-manager" type="empty">
-    <property name="show-tray-icon" type="bool" value="false"/>
-  </property>
-</channel>
-EOF
-
-  # Compositor picom leve
-  cat > "$TMP/.config/picom/picom.conf" <<'EOF'
-backend = "xrender";
-vsync = true;
-shadow = false;
-fading = false;
-corner-radius = 0;
-unredir-if-possible = true;
-EOF
-
-  # Configuracao do Openbox dentro do perfil LXDE
-  cp /etc/xdg/openbox/rc.xml "$TMP/.config/openbox/lxde-rc.xml"
-  awk '
-    /<theme>/ { in_theme=1 }
-    in_theme && /<name>/ { sub(/<name>[^<]*<\/name>/, "<name>Openbox-Escuro</name>"); in_theme=0 }
-    { print }
-  ' "$TMP/.config/openbox/lxde-rc.xml" > "$TMP/.config/openbox/lxde-rc.xml.tmp" && mv "$TMP/.config/openbox/lxde-rc.xml.tmp" "$TMP/.config/openbox/lxde-rc.xml"
-
-  sed -i '/<\/keyboard>/i\
-  <keybind key="W-t"><action name="Execute"><command>xfce4-terminal</command></action></keybind>\
-  <keybind key="W-e"><action name="Execute"><command>pcmanfm</command></action></keybind>\
-  <keybind key="W-space"><action name="Execute"><command>lxpanelctl menu</command></action></keybind>\
-  <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/lxde-rc.xml"
-
-  # Painel nativo do LXDE (lxpanel): Icone padrao LXDE + Atalhos + Taskbar + Tray + Bateria + Relogio
-  cat > "$TMP/.config/lxpanel/LXDE/panels/panel" <<'EOF'
-Global {
-  edge=bottom
-  allign=left
-  margin=0
-  widthtype=percent
-  width=100
-  height=36
-  transparent=1
-  tintcolor=#22262e
-  alpha=245
-  setdocktype=1
-  setpartialstrut=1
-  usefontcolor=1
-  fontcolor=#d3dae3
-  usefontsize=1
-  fontsize=10
-  background=0
-  iconsize=24
-}
-
-Plugin {
-  type=menu
-  Config {
-    system {
-    }
-    separator {
-    }
-    item {
-      command=run
-    }
-    separator {
-    }
-    item {
-      image=system-shutdown
-      command=logout
-    }
-  }
-}
-
-Plugin {
-  type=launchbar
-  Config {
-    Button {
-      id=chromium.desktop
-    }
-    Button {
-      id=xfce4-terminal.desktop
-    }
-    Button {
-      id=pcmanfm.desktop
-    }
-  }
-}
-
-Plugin {
-  type=space
-  Config {
-    Size=8
-  }
-}
-
-Plugin {
-  type=taskbar
-  expand=1
-  Config {
-    tooltips=1
-    IconsOnly=1
-    ShowAllDesks=0
-    UseMouseWheel=1
-    UseUrgencyHint=1
-    FlatButton=1
-    MaxTaskWidth=42
-    spacing=2
-    GroupedTasks=0
-  }
-}
-
-Plugin {
-  type=tray
-  Config {
-  }
-}
-
-Plugin {
-  type=batt
-  Config {
-    BackgroundColor=#22262e
-    ChargingColor1=#5294e2
-    ChargingColor2=#5294e2
-    DischargingColor1=#d3dae3
-    DischargingColor2=#d3dae3
-    HideIfNoBattery=1
-    AlarmCommand=notify-send -u critical "Bateria fraca" "Conecte o carregador"
-    AlarmTime=10
-    BorderWidth=1
-    Size=10
-    ShowExtendedInformation=0
-  }
-}
-
-Plugin {
-  type=dclock
-  Config {
-    ClockFmt=%H:%M%n%d/%m/%Y
-    TooltipFmt=%A, %d de %B de %Y
-    BoldFont=0
-    IconOnly=0
-    CenterText=1
-  }
-}
-EOF
-
-  while IFS= read -r -d '' f; do
-    rel="${f#"$TMP"/}"
-    dest="$CASA/$rel"
-    [[ -e "$dest" ]] && cp -a "$dest" "$dest.bak-$DATA"
-    runuser -u "$USUARIO" -- mkdir -p "$(dirname "$dest")"
-    install -o "$USUARIO" -g "$GRUPO" -m 644 "$f" "$dest"
-  done < <(find "$TMP" -type f -print0)
-  rm -rf "$TMP"
-  runuser -u "$USUARIO" -- env LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LC_MESSAGES=pt_BR.UTF-8 xdg-user-dirs-update --force >> "$LOG_FILE" 2>&1 || true
-
-  for g in audio video netdev lpadmin plugdev render; do
-    getent group "$g" >/dev/null && usermod -aG "$g" "$USUARIO"
-  done
-  ok "Arquivos do lxde-core, lxpanel, pcmanfm, Openbox e picom gravados"
-
-  etapa "Configurando tela de boot (Plymouth)"
-  configurar_plymouth
-
-  etapa "Ativando servicos do sistema"
-  systemctl enable NetworkManager lightdm cups avahi-daemon >> "$LOG_FILE" 2>&1
-  [[ "$VM_TYPE" == "kvm" || "$VM_TYPE" == "qemu" ]] && systemctl enable qemu-guest-agent >> "$LOG_FILE" 2>&1 || true
-  [[ "$VM_TYPE" == "vmware" ]] && systemctl enable open-vm-tools >> "$LOG_FILE" 2>&1 || true
-  systemctl set-default graphical.target >> "$LOG_FILE" 2>&1
-  echo /usr/sbin/lightdm > /etc/X11/default-display-manager
-  ok "LightDM, NetworkManager e servicos ativados"
-
-  etapa "Finalizando rede e limpando cache"
-  local IFACES=/etc/network/interfaces
-  if [[ -f $IFACES ]]; then
-    if grep -Eqs '^\s*iface\s+\S+\s+inet6?\s+static' "$IFACES" "$IFACES".d/* 2>/dev/null; then
-      aviso "IP fixo detectado. $IFACES mantido intacto."
-    else
-      cp -a "$IFACES" "$IFACES.bak-$DATA"
-      printf 'auto lo\niface lo inet loopback\n' > "$IFACES"
-      info "Rede migrada para o NetworkManager (backup em $IFACES.bak-$DATA)"
+      $SUDO chown -R "$TARGET_USER:$TARGET_USER" "$USER_HOME/.config/gtk-3.0" "$USER_HOME/.config/openbox" "$USER_HOME/.gtkrc-2.0"
     fi
+  else
+    echo "Aviso: usuário '$TARGET_USER' não existe no sistema." >&2
   fi
+fi
 
-  apt-get autoremove --purge -y >> "$LOG_FILE" 2>&1 || true
-  apt-get clean >> "$LOG_FILE" 2>&1
-  ok "Pacotes orfaos e cache limpos"
+# ------------------------------------------------------------------------------
+# 10. Ajustes finais: pastas, teclado ABNT2, LightDM e limpeza
+# ------------------------------------------------------------------------------
+xdg-user-dirs-update || true
 
-  echo -e "\n${C_VERDE}${C_BOLD}  ╭──────────────────────────────────────────────────────╮"
-  echo -e "  │  ✔ INSTALACAO LXDE-CORE CONCLUIDA COM SUCESSO!       │"
-  echo -e "  │    Reinicie o sistema com: systemctl reboot          │"
-  echo -e "  ╰──────────────────────────────────────────────────────╯${C_RESET}\n"
-}
+if command -v localectl >/dev/null 2>&1; then
+  $SUDO localectl set-x11-keymap br abnt2 || true
+fi
 
-main "$@"
+$SUDO systemctl enable lightdm
+$SUDO apt-get autoremove -y
+$SUDO apt-get clean
+
+echo ""
+echo "Instalação concluída! Reinicie o sistema para entrar no LXDE."
