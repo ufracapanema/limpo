@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Debian 13 (Trixie) minimo: lxde-core (--no-install-recommends) + picom
-# pt-BR completo, Arc-Dark, Papirus escuro, deteccao automatica de hardware/VM/notebook
+# pt-BR enxuto, Arc-Dark, Papirus escuro, deteccao automatica de hardware/VM/notebook
 #
 # Uso via curl (usuario comum com sudo):
 #   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash
@@ -316,8 +316,10 @@ main() {
   info "Usuario alvo: ${C_BOLD}$USUARIO${C_RESET} ($CASA)"
   info "Log detalhado: $LOG_FILE"
 
-  etapa "Atualizando repositorios APT"
+  etapa "Atualizando repositorios APT e limpando residuos"
   executar_apt "Repositorios atualizados" update
+  # Remove pacotes de versoes anteriores caso existam para evitar conflitos
+  apt-get purge -y menu menu-xdg tint2 jgmenu cbatticon >> "$LOG_FILE" 2>&1 || true
 
   etapa "Instalando base grafica (Xorg + Mesa + Picom)"
   executar_apt "Servidor grafico e compositor instalados" install -y --no-install-recommends \
@@ -330,15 +332,15 @@ main() {
   detectar_hardware
   instalar_drivers_hardware
 
-  etapa "Instalando lxde-core enxuto (sem menu Debian) e LightDM"
-  executar_apt "lxde-core, ferramentas essenciais e LightDM instalados" install -y --no-install-recommends \
+  etapa "Instalando lxde-core enxuto e LightDM"
+  executar_apt "lxde-core, utilitarios essenciais e LightDM instalados" install -y --no-install-recommends \
     lxde-core obconf lxappearance lxrandr lxtask lxinput \
     lightdm lightdm-gtk-greeter libnotify-bin
 
-  etapa "Instalando gerenciamento de rede e audio compacto (PipeWire)"
+  etapa "Instalando gerenciamento de rede e audio (PipeWire + volumeicon)"
   executar_apt "Rede e controle de audio instalados" install -y --no-install-recommends \
     network-manager network-manager-applet nm-connection-editor wpasupplicant wireless-regdb \
-    pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol alsa-utils
+    pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol volumeicon-alsa
 
   etapa "Instalando suporte a impressoras (CUPS)"
   executar_apt "Suporte a impressao instalado" install -y \
@@ -346,12 +348,11 @@ main() {
     printer-driver-all avahi-daemon ipp-usb
 
   etapa "Instalando aplicativos, compactadores, PDF, discos externos e Chromium"
-  executar_apt "Aplicativos, Xarchiver, Atril, discos externos e Chromium instalados" install -y --no-install-recommends \
-    xfce4-power-manager upower \
-    xfce4-terminal thunar thunar-volman thunar-archive-plugin \
+  executar_apt "Terminal, Xarchiver, Atril, discos externos e Chromium instalados" install -y --no-install-recommends \
+    xfce4-power-manager upower xfce4-terminal \
     xarchiver zip unzip p7zip-full unrar-free bzip2 xz-utils zstd tar gzip \
     ntfs-3g exfatprogs dosfstools mtools \
-    atril gvfs gvfs-backends gvfs-fuse udisks2 tumbler \
+    atril gvfs gvfs-backends gvfs-fuse udisks2 \
     chromium chromium-l10n chromium-sandbox
 
   etapa "Instalando tema Arc-Dark e icones Papirus"
@@ -360,10 +361,9 @@ main() {
     gtk2-engines-murrine gnome-themes-extra dconf-cli dconf-gsettings-backend \
     gsettings-desktop-schemas
 
-  etapa "Configurando idioma pt-BR completo e teclado ABNT2"
+  etapa "Configurando idioma pt-BR enxuto e teclado ABNT2"
   executar_apt "Pacotes de localizacao instalados" install -y --no-install-recommends \
-    locales locales-all gettext-base task-portuguese task-brazilian-portuguese \
-    hunspell-pt-br console-setup keyboard-configuration
+    locales gettext-base hunspell-pt-br console-setup keyboard-configuration
   sed -i 's/^# *pt_BR.UTF-8 UTF-8/pt_BR.UTF-8 UTF-8/' /etc/locale.gen
   grep -q '^pt_BR.UTF-8 UTF-8' /etc/locale.gen || echo 'pt_BR.UTF-8 UTF-8' >> /etc/locale.gen
   locale-gen >> "$LOG_FILE" 2>&1
@@ -384,7 +384,7 @@ XKBVARIANT=""
 XKBOPTIONS=""
 BACKSPACE="guess"
 EOF
-  ok "Localizacao pt-BR completa e teclado ABNT2 definidos"
+  ok "Localizacao pt-BR e teclado ABNT2 definidos"
 
   etapa "Aplicando tema Arc-Dark global (GTK2/3/4, Openbox, LightDM, Chromium)"
   local TEMA=""
@@ -495,7 +495,7 @@ EOF
   etapa "Configurando ambiente LXDE do usuario ($USUARIO)"
   local TMP
   TMP="$(mktemp -d)"
-  mkdir -p "$TMP/.config"/{openbox,picom,gtk-3.0,gtk-4.0}
+  mkdir -p "$TMP/.config"/{openbox,picom,volumeicon,gtk-3.0,gtk-4.0}
   mkdir -p "$TMP/.config/lxsession/LXDE"
   mkdir -p "$TMP/.config/lxpanel/LXDE/panels"
   mkdir -p "$TMP/.config/pcmanfm/LXDE"
@@ -505,26 +505,39 @@ EOF
   echo "$GTK_INI" > "$TMP/.config/gtk-4.0/settings.ini"
   echo "$GTK2_RC" > "$TMP/.gtkrc-2.0"
 
-  # Linha inferior azul (ativo) e cinza (inativo) na taskbar do lxpanel estilo tint2
+  # Estilo GTK3 do lxpanel: fundo escuro, area de janelas e linha inferior azul/cinza estilo tint2
   cat > "$TMP/.config/gtk-3.0/gtk.css" <<'EOF'
-panel .taskbar button {
+panel,
+panel widget,
+panel box {
   background-color: transparent;
+}
+
+/* Botoes das janelas abertas na barra de tarefas */
+panel box > button.toggle,
+panel box > widget > button.toggle {
+  background-image: none;
+  background-color: rgba(47, 52, 63, 0.90);
   border: none;
   border-radius: 0;
   border-bottom: 2px solid rgba(124, 129, 140, 0.85);
-  padding: 2px 6px;
+  padding: 2px 7px;
   margin: 0 2px;
   box-shadow: none;
 }
 
-panel .taskbar button:checked,
-panel .taskbar button:active {
-  background-color: rgba(255, 255, 255, 0.08);
+/* Aplicativo ativo em foco (linha azul embaixo) */
+panel box > button.toggle:checked,
+panel box > widget > button.toggle:checked {
+  background-image: none;
+  background-color: rgba(255, 255, 255, 0.10);
   border-bottom: 2px solid #5294e2;
 }
 
-panel .taskbar button:hover {
-  background-color: rgba(255, 255, 255, 0.12);
+panel box > button.toggle:hover,
+panel box > widget > button.toggle:hover {
+  background-image: none;
+  background-color: rgba(255, 255, 255, 0.14);
 }
 EOF
 
@@ -549,13 +562,26 @@ iNet/EnableEventSounds=0
 iNet/EnableInputFeedbackSounds=0
 EOF
 
-  # Autostart limpo do LXDE (sem duplicar applets na bandeja)
+  # Autostart limpo: lxsession ja carrega /etc/xdg/autostart (nm-applet, volumeicon, xfce4-power-manager)
   cat > "$TMP/.config/lxsession/LXDE/autostart" <<'EOF'
 @lxpanel --profile LXDE
 @pcmanfm --desktop --profile LXDE
 @picom --config ~/.config/picom/picom.conf -b
-@nm-applet
-@xfce4-power-manager
+EOF
+
+  # Configuracao do volumeicon: clique esquerdo abre pavucontrol (PipeWire)
+  cat > "$TMP/.config/volumeicon/volumeicon" <<'EOF'
+[StatusIcon]
+stepsize=5
+onclick=pavucontrol
+lclick_command=pavucontrol
+mclick_command=
+use_horizontal_slider=false
+show_sound_level=true
+hotkey_up=XF86AudioRaiseVolume
+hotkey_down=XF86AudioLowerVolume
+hotkey_mute=XF86AudioMute
+use_gtk_theme=true
 EOF
 
   # Configuracao do PCManFM Desktop (fundo escuro solido limpo + montagem automatica)
@@ -637,7 +663,7 @@ EOF
   <keybind key="W-space"><action name="Execute"><command>lxpanelctl menu</command></action></keybind>\
   <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/lxde-rc.xml"
 
-  # Painel nativo do LXDE (lxpanel): Icone padrao LXDE + Atalhos + Taskbar + Tray + Volume + Bateria + Relogio
+  # Painel nativo do LXDE (lxpanel): Icone padrao LXDE + Atalhos + Taskbar + Tray + Bateria + Relogio
   cat > "$TMP/.config/lxpanel/LXDE/panels/panel" <<'EOF'
 Global {
   edge=bottom
@@ -723,12 +749,6 @@ Plugin {
 }
 
 Plugin {
-  type=volumealsa
-  Config {
-  }
-}
-
-Plugin {
   type=batt
   Config {
     BackgroundColor=#22262e
@@ -795,8 +815,9 @@ EOF
     fi
   fi
 
+  apt-get autoremove --purge -y >> "$LOG_FILE" 2>&1 || true
   apt-get clean >> "$LOG_FILE" 2>&1
-  ok "Cache limpo"
+  ok "Pacotes orfaos e cache limpos"
 
   echo -e "\n${C_VERDE}${C_BOLD}  ╭──────────────────────────────────────────────────────╮"
   echo -e "  │  ✔ INSTALACAO LXDE-CORE CONCLUIDA COM SUCESSO!       │"
