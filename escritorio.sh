@@ -3,7 +3,7 @@ set -euo pipefail
 
 # ==============================================================================
 # Debian 13 (Trixie) - Desktop Mínimo de Escritório (Openbox + Tint2 + LXDE)
-# Saída padrão em tempo real (sem barra falsa) e função main().
+# Saída padrão em tempo real, função main() e jgmenu fixo à esquerda.
 # ==============================================================================
 
 LOG_FILE="/var/log/debian13-minimo-desktop.log"
@@ -193,7 +193,6 @@ step_configure_jgmenu() {
 
   cat >"${bin_dir}/jgmenu-limpo.py" <<'PYEOF'
 #!/usr/bin/env python3
-import os
 import re
 import configparser
 from pathlib import Path
@@ -219,10 +218,11 @@ IGNORED_CATEGORIES = {
     "PackageManager", "X-GNOME-Settings-Panel", "X-LXDE-Settings"
 }
 
+# Firefox e LXTerminal aparecem nas categorias; apenas configs e xterm/uxterm ficam ocultos
 HIDDEN_NAMES = {
     "azote", "lxrandr", "lxappearance", "pavucontrol",
     "system-config-printer", "obconf", "openbox",
-    "firefox", "firefox esr", "lxterminal", "pcmanfm"
+    "xterm", "uxterm"
 }
 
 def parse_desktop(path: Path):
@@ -280,8 +280,13 @@ def main():
                     seen_names.add(name_low)
                     break
 
+    # Garante Firefox em Internet e LXTerminal em Sistema mesmo se o .desktop variar
+    if not any("firefox" in n.lower() for n, _, _ in buckets["Network"]):
+        buckets["Network"].append(("Firefox ESR", "firefox-esr", "firefox-esr"))
+    if not any("lxterminal" in n.lower() for n, _, _ in buckets["System"]):
+        buckets["System"].append(("LXTerminal", "lxterminal", "utilities-terminal"))
+
     # Favoritos no topo
-    print("Favoritos")
     print("Navegador,firefox-esr,firefox-esr")
     print("Gerenciador de Arquivos,pcmanfm,system-file-manager")
     print("Terminal,lxterminal,utilities-terminal")
@@ -315,6 +320,7 @@ def main():
 
     print("\n^tag(CONFIG)")
     print("Papel de Parede,azote,preferences-desktop-wallpaper")
+    print("Barra de Tarefas (Tint2),tint2conf,preferences-system-windows")
     print("Monitor e Resolução,lxrandr,video-display")
     print("Aparência e Ícones,lxappearance,preferences-desktop-theme")
     print("Volume e Áudio,pavucontrol,audio-volume-high")
@@ -326,10 +332,15 @@ if __name__ == "__main__":
 PYEOF
   chmod +x "${bin_dir}/jgmenu-limpo.py"
 
+  # Fixo no canto esquerdo inferior, colado acima da barra do Tint2 (34px)
   cat >"${jg_dir}/jgmenurc" <<EOF
 tint2_look = 0
 csv_cmd = python3 ${bin_dir}/jgmenu-limpo.py
-position_mode = pointer
+position_mode = fixed
+menu_halign = left
+menu_valign = bottom
+menu_margin_x = 0
+menu_margin_y = 34
 stay_alive = 1
 icon_theme = Papirus-Dark
 color_menu_bg = #2f343f 100
@@ -399,9 +410,10 @@ panel_position = bottom center horizontal
 panel_layer = top
 autohide = 0
 
+# Botão do menu apenas com ícone
 button = new
 button_icon = start-here
-button_text = Menu
+button_text =
 button_lclick_command = jgmenu_run
 button_font = Sans Bold 9
 button_font_color = #ffffff 100
@@ -453,6 +465,8 @@ EOF
 }
 
 step_cleanup() {
+  # Remove xterm/uxterm se estiverem instalados
+  apt-get purge -y xterm 2>/dev/null || true
   apt-get autoremove --purge -y
   apt-get clean
 }
@@ -474,7 +488,7 @@ main() {
   run_step "Configurando LightDM e Plymouth"         step_configure_lightdm_and_plymouth
   run_step "Configurando jgmenu (Favoritos + Op. B)" step_configure_jgmenu
   run_step "Configurando Openbox, Tint2 e GTK"       step_configure_openbox_tint2_gtk
-  run_step "Limpando cache e pacotes órfãos"         step_cleanup
+  run_step "Removendo xterm e limpando cache"        step_cleanup
 
   echo ""
   echo -e "${C_GREEN}${C_BOLD}Instalação finalizada com sucesso!${C_RESET}"
