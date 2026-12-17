@@ -66,11 +66,8 @@ run_step() {
   start_line=$(( $(wc -l < "$LOG_FILE") + 1 ))
   echo -e "\n=== [$CURRENT_STEP/$TOTAL_STEPS] $label ===" >> "$LOG_FILE"
 
-  if command -v stdbuf >/dev/null 2>&1; then
-    stdbuf -oL -eL "$@" >> "$LOG_FILE" 2>&1 &
-  else
-    "$@" >> "$LOG_FILE" 2>&1 &
-  fi
+  # Executa a função do Bash diretamente (sem stdbuf, pois stdbuf não aceita funções)
+  "$@" >> "$LOG_FILE" 2>&1 &
   local pid=$!
 
   local frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
@@ -125,8 +122,17 @@ run_step() {
   fi
 }
 
+# Wrapper do apt-get usando stdbuf diretamente no binário apt-get (se disponível)
+run_apt() {
+  if command -v stdbuf >/dev/null 2>&1; then
+    $SUDO stdbuf -oL -eL apt-get "$@"
+  else
+    $SUDO apt-get "$@"
+  fi
+}
+
 apt_install() {
-  $SUDO apt-get install -y \
+  run_apt install -y \
     -o Dpkg::Use-Pty=0 \
     -o APT::Status-Fd=1 \
     --no-install-recommends "$@"
@@ -149,8 +155,8 @@ draw_header
 
 # 1. Atualização
 step_update() {
-  $SUDO apt-get update -y -o Dpkg::Use-Pty=0
-  $SUDO apt-get upgrade -y -o Dpkg::Use-Pty=0 -o APT::Status-Fd=1
+  run_apt update -y -o Dpkg::Use-Pty=0
+  run_apt upgrade -y -o Dpkg::Use-Pty=0 -o APT::Status-Fd=1
 }
 run_step "Atualizando sistema" step_update
 
@@ -220,7 +226,7 @@ step_archive() {
     cabextract \
     cpio \
     unrar-free || true
-  $SUDO apt-get install -y -o Dpkg::Use-Pty=0 -o APT::Status-Fd=1 unrar 2>/dev/null || true
+  run_apt install -y -o Dpkg::Use-Pty=0 -o APT::Status-Fd=1 unrar 2>/dev/null || true
 }
 run_step "Compactadores" step_archive
 
@@ -242,9 +248,9 @@ step_hw() {
     cpu_flags="$(awk -F: '/flags/{print $2; exit}' /proc/cpuinfo || echo "")"
 
     if [ "$cpu_vendor" = "GenuineIntel" ]; then
-      $SUDO apt-get install -y -o Dpkg::Use-Pty=0 -o APT::Status-Fd=1 intel-microcode 2>/dev/null || true
+      run_apt install -y -o Dpkg::Use-Pty=0 -o APT::Status-Fd=1 intel-microcode 2>/dev/null || true
     elif [ "$cpu_vendor" = "AuthenticAMD" ]; then
-      $SUDO apt-get install -y -o Dpkg::Use-Pty=0 -o APT::Status-Fd=1 amd64-microcode 2>/dev/null || true
+      run_apt install -y -o Dpkg::Use-Pty=0 -o APT::Status-Fd=1 amd64-microcode 2>/dev/null || true
     fi
 
     if echo "$cpu_flags" | grep -qw "avx2"; then
@@ -348,8 +354,8 @@ run_step "Teclado e LightDM" step_sysconfig
 
 # 11. Limpeza do apt
 step_aptclean() {
-  $SUDO apt-get autoremove -y
-  $SUDO apt-get clean
+  run_apt autoremove -y
+  run_apt clean
 }
 run_step "Limpando cache apt" step_aptclean
 
