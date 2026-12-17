@@ -10,7 +10,7 @@ main() {
 
   echo "=== 1. Atualizando repositórios e habilitando contrib/non-free ==="
   sudo apt update
-  sudo apt install -y software-properties-common curl wget
+  sudo apt install -y curl wget
 
   # Garante contrib, non-free e non-free-firmware no sources.list (Debian 12/13+)
   sudo sed -i 's/main$/main contrib non-free non-free-firmware/g' /etc/apt/sources.list || true
