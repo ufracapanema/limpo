@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Debian 13 (Trixie) minimo: Openbox + tint2 + jgmenu + picom
+# Debian 13 (Trixie) minimo: LXDE Essencial (Openbox + lxpanel + lxsession + pcmanfm + picom)
 # pt-BR completo, Arc-Dark, Papirus escuro, deteccao automatica de hardware/VM/notebook
 #
 # Uso via curl (usuario comum com sudo):
@@ -23,7 +23,7 @@ C_VERDE='\033[38;5;82m'
 C_AMARELO='\033[38;5;220m'
 C_VERMELHO='\033[38;5;196m'
 
-LOG_FILE="/var/log/instalar-openbox.log"
+LOG_FILE="/var/log/instalar-lxde.log"
 ETAPA_ATUAL=0
 ETAPA_TOTAL=14
 
@@ -33,7 +33,7 @@ banner() {
   clear 2>/dev/null || true
   echo -e "${C_AZUL}${C_BOLD}"
   echo "  ╭──────────────────────────────────────────────────────╮"
-  echo "  │       DEBIAN 13 (TRIXIE) • OPENBOX MINIMAL           │"
+  echo "  │       DEBIAN 13 (TRIXIE) • LXDE MINIMAL              │"
   echo "  │    Arc-Dark • Papirus • Deteccao Automatica HW       │"
   echo "  ╰──────────────────────────────────────────────────────╯"
   echo -e "${C_RESET}"
@@ -330,15 +330,16 @@ main() {
   detectar_hardware
   instalar_drivers_hardware
 
-  etapa "Instalando Openbox, tint2, jgmenu, calendario e LightDM"
-  executar_apt "Ambiente de janelas, menus, calendario e login instalados" install -y --no-install-recommends \
-    openbox obconf tint2 jgmenu gsimplecal nitrogen arandr lightdm lightdm-gtk-greeter \
-    python3-xdg menu menu-xdg libnotify-bin
+  etapa "Instalando LXDE essencial (Openbox, lxpanel, lxsession, pcmanfm, LightDM)"
+  executar_apt "Painel LXDE, sessao, gerenciador de desktop e login instalados" install -y --no-install-recommends \
+    openbox obconf lxsession lxsession-logout lxpanel lxmenu-data pcmanfm \
+    lxappearance lxrandr lxtask lxinput lightdm lightdm-gtk-greeter \
+    menu menu-xdg libnotify-bin
 
   etapa "Instalando gerenciamento de rede e audio compacto (PipeWire)"
   executar_apt "Rede e controle de audio instalados" install -y --no-install-recommends \
     network-manager network-manager-applet nm-connection-editor wpasupplicant wireless-regdb \
-    pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol volumeicon-alsa
+    pipewire-audio pipewire-pulse pipewire-alsa wireplumber rtkit pavucontrol alsa-utils
 
   etapa "Instalando suporte a impressoras (CUPS)"
   executar_apt "Suporte a impressao instalado" install -y \
@@ -347,7 +348,7 @@ main() {
 
   etapa "Instalando aplicativos, compactadores, PDF, discos externos e Chromium"
   executar_apt "Aplicativos, Xarchiver, Atril, discos externos e Chromium instalados" install -y --no-install-recommends \
-    xfce4-power-manager cbatticon upower lxtask \
+    xfce4-power-manager upower \
     xfce4-terminal thunar thunar-volman thunar-archive-plugin \
     xarchiver zip unzip p7zip-full unrar-free bzip2 xz-utils zstd tar gzip \
     ntfs-3g exfatprogs dosfstools mtools \
@@ -385,9 +386,8 @@ XKBOPTIONS=""
 BACKSPACE="guess"
 EOF
 
-  # Regenera o menu dinamico do Debian (/var/lib/openbox/debian-menu.xml) em pt-BR
   env LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en update-menus >> "$LOG_FILE" 2>&1 || true
-  ok "Localizacao pt-BR completa, menu Debian dinamico em pt-BR e teclado ABNT2 definidos"
+  ok "Localizacao pt-BR completa e teclado ABNT2 definidos"
 
   etapa "Aplicando tema Arc-Dark global (GTK2/3/4, Openbox, LightDM, Chromium)"
   local TEMA=""
@@ -427,11 +427,12 @@ EOF
   mkdir -p /etc/chromium.d
   echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --force-dark-mode"' > /etc/chromium.d/modo-escuro
 
-  # LightDM: tema Arc-Dark + lista de usuarios visivel
+  # LightDM: tema Arc-Dark + lista de usuarios visivel + sessao LXDE padrao
   mkdir -p /etc/lightdm/lightdm.conf.d /etc/lightdm/lightdm-gtk-greeter.conf.d
   cat > /etc/lightdm/lightdm.conf.d/50-usuarios.conf <<'EOF'
 [Seat:*]
 greeter-hide-users=false
+user-session=LXDE
 EOF
 
   cat > /etc/lightdm/lightdm-gtk-greeter.conf.d/50-tema.conf <<EOF
@@ -494,8 +495,8 @@ EOF
 
   ok "Tema $TEMA, icones $ICONES, barra de janela ampliada e LightDM aplicados"
 
-  etapa "Configurando ambiente do usuario ($USUARIO)"
-  # Icone simbolico branco do Debian para o botao azul do menu
+  etapa "Configurando ambiente LXDE do usuario ($USUARIO)"
+  # Icone simbolico branco do Debian para o botao do menu do lxpanel
   mkdir -p /usr/local/share/icons
   cat > /usr/local/share/icons/debian-branco.svg <<'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
@@ -503,78 +504,94 @@ EOF
 </svg>
 EOF
 
-  # Icones brancos (#d3dae3) garantidos para a bateria no systray
-  mkdir -p /usr/local/share/icons/hicolor/scalable/status
-  for nivel in empty caution low good full; do
-    case "$nivel" in
-      empty)   fill_w="0"  ;;
-      caution) fill_w="3"  ;;
-      low)     fill_w="5"  ;;
-      good)    fill_w="10" ;;
-      full)    fill_w="14" ;;
-    esac
-    cat > "/usr/local/share/icons/hicolor/scalable/status/battery-${nivel}-symbolic.svg" <<EOF
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
-  <rect x="2" y="6" width="18" height="12" rx="2" fill="none" stroke="#d3dae3" stroke-width="2"/>
-  <rect x="20" y="9" width="2" height="6" rx="1" fill="#d3dae3"/>
-  <rect x="4" y="8" width="${fill_w}" height="8" rx="1" fill="#d3dae3"/>
-</svg>
-EOF
-    cat > "/usr/local/share/icons/hicolor/scalable/status/battery-${nivel}-charging-symbolic.svg" <<EOF
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
-  <rect x="2" y="6" width="18" height="12" rx="2" fill="none" stroke="#d3dae3" stroke-width="2"/>
-  <rect x="20" y="9" width="2" height="6" rx="1" fill="#d3dae3"/>
-  <rect x="4" y="8" width="${fill_w}" height="8" rx="1" fill="#5294e2"/>
-  <path fill="#ffffff" d="M12 7l-3 5h2.5l-.5 5 3-5h-2.5z"/>
-</svg>
-EOF
-  done
-  gtk-update-icon-cache -f /usr/local/share/icons/hicolor >> "$LOG_FILE" 2>&1 || true
-
-  # Wrapper robusto para o jgmenu dinamico (detecta novos programas instalados)
-  cat > /usr/local/bin/menu-sistema <<'EOF'
-#!/bin/sh
-if pgrep -x jgmenu >/dev/null 2>&1; then
-  pkill -x jgmenu
-  exit 0
-fi
-exec jgmenu_run
-EOF
-  chmod 755 /usr/local/bin/menu-sistema
-
   local TMP
   TMP="$(mktemp -d)"
-  mkdir -p "$TMP/.config"/{openbox,tint2,jgmenu,volumeicon,picom,gtk-3.0,gtk-4.0,autostart}
+  mkdir -p "$TMP/.config"/{openbox,picom,gtk-3.0,gtk-4.0}
+  mkdir -p "$TMP/.config/lxsession/LXDE"
+  mkdir -p "$TMP/.config/lxpanel/LXDE/panels"
+  mkdir -p "$TMP/.config/pcmanfm/LXDE"
   mkdir -p "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml"
+
   echo "$GTK_INI" > "$TMP/.config/gtk-3.0/settings.ini"
   echo "$GTK_INI" > "$TMP/.config/gtk-4.0/settings.ini"
   echo "$GTK2_RC" > "$TMP/.gtkrc-2.0"
 
-  # Impede que o XDG autostart duplique o volumeicon
-  cat > "$TMP/.config/autostart/volumeicon.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Volume Icon
-Hidden=true
+  # Configuracao da sessao LXDE (desktop.conf)
+  cat > "$TMP/.config/lxsession/LXDE/desktop.conf" <<EOF
+[Session]
+window_manager=openbox-lxde
+windows_manager/command=openbox
+windows_manager/session=LXDE
+panel/command=lxpanel
+panel/session=LXDE
+file_manager/command=pcmanfm
+file_manager/session=LXDE
+polkit/command=lxpolkit
+
+[GTK]
+sNet/ThemeName=$TEMA
+sNet/IconThemeName=$ICONES
+sGtk/FontName=DejaVu Sans 10
+iGtk/ColorScheme=
+iNet/EnableEventSounds=0
+iNet/EnableInputFeedbackSounds=0
 EOF
 
-  # Montagem automatica de discos externos no Thunar
-  cat > "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml/thunar-volman.xml" <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<channel name="thunar-volman" version="1.0">
-  <property name="automount-drives" type="empty">
-    <property name="enabled" type="bool" value="true"/>
-  </property>
-  <property name="automount-media" type="empty">
-    <property name="enabled" type="bool" value="true"/>
-  </property>
-  <property name="autobrowse" type="empty">
-    <property name="enabled" type="bool" value="true"/>
-  </property>
-</channel>
+  # Autostart limpo do LXDE (sem duplicar applets na bandeja)
+  cat > "$TMP/.config/lxsession/LXDE/autostart" <<'EOF'
+@lxpanel --profile LXDE
+@pcmanfm --desktop --profile LXDE
+@picom --config ~/.config/picom/picom.conf -b
+@nm-applet
+@xfce4-power-manager
 EOF
 
-  # Desativa o tray icon escuro do xfce4-power-manager (cbatticon cuida do icone branco)
+  # Configuracao do PCManFM Desktop (fundo escuro solido limpo + montagem automatica)
+  cat > "$TMP/.config/pcmanfm/LXDE/desktop-items-0.conf" <<'EOF'
+[*]
+wallpaper_mode=color
+wallpaper_common=1
+desktop_bg=#2f343f
+desktop_fg=#d3dae3
+desktop_shadow=#22262e
+desktop_font=DejaVu Sans 10
+show_wm_menu=0
+sort=mtime;ascending;
+show_documents=0
+show_trash=0
+show_mounts=1
+EOF
+
+  cat > "$TMP/.config/pcmanfm/LXDE/pcmanfm.conf" <<'EOF'
+[config]
+bm_open_method=0
+
+[volume]
+mount_on_startup=1
+mount_removable=1
+autorun=1
+
+[ui]
+always_show_tabs=0
+max_tab_chars=32
+win_width=860
+win_height=560
+splitter_pos=180
+media_in_new_tab=0
+desktop_folder_new_win=0
+change_tab_on_drop=1
+close_on_unmount=1
+focus_previous=0
+side_pane_mode=places
+view_mode=icon
+show_hidden=0
+sort=name;ascending;
+toolbar=newtab;navigation;home;
+show_statusbar=1
+pathbar_mode_buttons=0
+EOF
+
+  # Desativa o tray icon escuro do xfce4-power-manager (plugin nativo batt do lxpanel assume)
   cat > "$TMP/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfce4-power-manager" version="1.0">
@@ -584,7 +601,7 @@ EOF
 </channel>
 EOF
 
-  # Compositor picom leve para eliminar pontas pretas nos cantos arredondados
+  # Compositor picom leve
   cat > "$TMP/.config/picom/picom.conf" <<'EOF'
 backend = "xrender";
 vsync = true;
@@ -594,242 +611,139 @@ corner-radius = 0;
 unredir-if-possible = true;
 EOF
 
-  # Variaveis de idioma nativas da sessao Openbox
-  cat > "$TMP/.config/openbox/environment" <<'EOF'
-export LANG=pt_BR.UTF-8
-export LANGUAGE=pt_BR:pt:en
-export LC_MESSAGES=pt_BR.UTF-8
-export LC_ALL=pt_BR.UTF-8
-EOF
-
-  # Configuracao do volumeicon: clique esquerdo abre o controle de volume (pavucontrol)
-  cat > "$TMP/.config/volumeicon/volumeicon" <<'EOF'
-[StatusIcon]
-stepsize=5
-onclick=pavucontrol
-lclick_command=pavucontrol
-mclick_command=
-use_horizontal_slider=false
-show_sound_level=true
-hotkey_up=XF86AudioRaiseVolume
-hotkey_down=XF86AudioLowerVolume
-hotkey_mute=XF86AudioMute
-use_gtk_theme=true
-EOF
-
-  # Aplicacao garantida do tema Openbox-Escuro e atalhos no rc.xml
-  cp /etc/xdg/openbox/rc.xml "$TMP/.config/openbox/rc.xml"
+  # Configuracao do Openbox dentro do perfil LXDE
+  cp /etc/xdg/openbox/rc.xml "$TMP/.config/openbox/lxde-rc.xml"
   awk '
     /<theme>/ { in_theme=1 }
     in_theme && /<name>/ { sub(/<name>[^<]*<\/name>/, "<name>Openbox-Escuro</name>"); in_theme=0 }
     { print }
-  ' "$TMP/.config/openbox/rc.xml" > "$TMP/.config/openbox/rc.xml.tmp" && mv "$TMP/.config/openbox/rc.xml.tmp" "$TMP/.config/openbox/rc.xml"
+  ' "$TMP/.config/openbox/lxde-rc.xml" > "$TMP/.config/openbox/lxde-rc.xml.tmp" && mv "$TMP/.config/openbox/lxde-rc.xml.tmp" "$TMP/.config/openbox/lxde-rc.xml"
 
   sed -i '/<\/keyboard>/i\
   <keybind key="W-t"><action name="Execute"><command>xfce4-terminal</command></action></keybind>\
-  <keybind key="W-e"><action name="Execute"><command>thunar</command></action></keybind>\
-  <keybind key="W-space"><action name="Execute"><command>menu-sistema</command></action></keybind>\
-  <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/rc.xml"
+  <keybind key="W-e"><action name="Execute"><command>pcmanfm</command></action></keybind>\
+  <keybind key="W-space"><action name="Execute"><command>lxpanelctl menu</command></action></keybind>\
+  <keybind key="C-S-Escape"><action name="Execute"><command>lxtask</command></action></keybind>' "$TMP/.config/openbox/lxde-rc.xml"
 
-  # Menu original dinamico do Openbox (carrega /Debian em pt-BR automaticamente)
-  cat > "$TMP/.config/openbox/menu.xml" <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<openbox_menu xmlns="http://openbox.org/3.4/menu">
+  # Painel nativo do LXDE (lxpanel): Menu Debian + Atalhos + Janelas + Tray + Volume + Bateria + Relogio
+  cat > "$TMP/.config/lxpanel/LXDE/panels/panel" <<'EOF'
+Global {
+  edge=bottom
+  allign=left
+  margin=0
+  widthtype=percent
+  width=100
+  height=36
+  transparent=1
+  tintcolor=#22262e
+  alpha=245
+  setdocktype=1
+  setpartialstrut=1
+  usefontcolor=1
+  fontcolor=#d3dae3
+  usefontsize=1
+  fontsize=10
+  background=0
+  iconsize=22
+}
 
-<menu id="root-menu" label="Openbox 3">
-  <item label="Emulador de Terminal">
-    <action name="Execute"><execute>x-terminal-emulator</execute></action>
-  </item>
-  <item label="Navegador Web">
-    <action name="Execute"><execute>x-www-browser</execute></action>
-  </item>
-  <separator />
-  <!-- Carrega automaticamente todos os aplicativos instalados no Debian em pt-BR -->
-  <menu id="/Debian" />
-  <separator />
-  <menu id="client-list-menu" />
-  <separator />
-  <item label="Reconfigurar">
-    <action name="Reconfigure" />
-  </item>
-  <item label="Reiniciar Openbox">
-    <action name="Restart" />
-  </item>
-  <separator />
-  <item label="Sair">
-    <action name="Exit" />
-  </item>
-</menu>
+Plugin {
+  type=menu
+  Config {
+    image=/usr/local/share/icons/debian-branco.svg
+    system {
+    }
+    separator {
+    }
+    item {
+      command=run
+    }
+    separator {
+    }
+    item {
+      image=system-shutdown
+      command=logout
+    }
+  }
+}
 
-</openbox_menu>
-EOF
+Plugin {
+  type=launchbar
+  Config {
+    Button {
+      id=chromium.desktop
+    }
+    Button {
+      id=xfce4-terminal.desktop
+    }
+    Button {
+      id=pcmanfm.desktop
+    }
+  }
+}
 
-  # Autostart: Rede -> Volume (unico) -> Bateria (icone grafico branco se notebook) -> Data
-  cat > "$TMP/.config/openbox/autostart" <<'EOF'
-[ -x "$HOME/.screenlayout/padrao.sh" ] && "$HOME/.screenlayout/padrao.sh"
-xsetroot -solid "#2f343f"
-picom --config "$HOME/.config/picom/picom.conf" -b
-nitrogen --restore &
-pkill -9 -f tint2 2>/dev/null || true
-pkill -9 -f volumeicon 2>/dev/null || true
-pkill -9 -f cbatticon 2>/dev/null || true
-tint2 &
-pgrep -x lxpolkit >/dev/null || lxpolkit &
-(sleep 1; pgrep -x nm-applet >/dev/null || nm-applet) &
-(sleep 3; volumeicon) &
-if ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
-  (sleep 5; cbatticon -u 5 -i symbolic -l 15 -r 5 -c "systemctl poweroff") &
-fi
-(sleep 6; pgrep -x xfce4-power-manager >/dev/null || xfce4-power-manager) &
-EOF
+Plugin {
+  type=space
+  Config {
+    Size=6
+  }
+}
 
-  # jgmenu dinamico: sem filtro visual, 3 favoritos, sem duplicados e submenus no hover
-  cat > "$TMP/.config/jgmenu/prepend.csv" <<'EOF'
-Navegador Chromium,chromium,chromium
-Terminal,xfce4-terminal,utilities-terminal
-Gerenciador de arquivos,thunar,system-file-manager
-^sep()
-EOF
+Plugin {
+  type=taskbar
+  expand=1
+  Config {
+    tooltips=1
+    IconsOnly=1
+    ShowAllDesks=0
+    UseMouseWheel=1
+    UseUrgencyHint=1
+    FlatButton=1
+    MaxTaskWidth=42
+    spacing=2
+    GroupedTasks=0
+  }
+}
 
-  cat > "$TMP/.config/jgmenu/blacklist" <<'EOF'
-xfce4-terminal-settings
-thunar-settings
-thunar-volman-settings
-thunar-bulk-rename
-exo-preferred-applications
-exo-terminal-emulator
-exo-file-manager
-exo-web-browser
-exo-mail-reader
-debian-uxterm
-debian-xterm
-EOF
+Plugin {
+  type=tray
+  Config {
+  }
+}
 
-  cat > "$TMP/.config/jgmenu/append.csv" <<'EOF'
-^sep()
-Sair,^checkout(sair),system-shutdown
+Plugin {
+  type=volumealsa
+  Config {
+  }
+}
 
-^tag(sair)
-Voltar,^back(),go-previous
-Encerrar sessão,openbox --exit,system-log-out
-Suspender,systemctl suspend,system-suspend
-Reiniciar,systemctl reboot,system-reboot
-Desligar,systemctl poweroff,system-shutdown
-EOF
+Plugin {
+  type=batt
+  Config {
+    BackgroundColor=#22262e
+    ChargingColor1=#5294e2
+    ChargingColor2=#5294e2
+    DischargingColor1=#d3dae3
+    DischargingColor2=#d3dae3
+    HideIfNoBattery=1
+    AlarmCommand=notify-send -u critical "Bateria fraca" "Conecte o carregador"
+    AlarmTime=10
+    BorderWidth=1
+    Size=10
+    ShowExtendedInformation=0
+  }
+}
 
-  cat > "$TMP/.config/jgmenu/jgmenurc" <<EOF
-stay_alive = 0
-tint2_look = 0
-csv_cmd = apps
-csv_name_format = %n
-csv_no_duplicates = 1
-csv_single_window = 0
-sub_hover_action = 1
-sub_spacing = 4
-position_mode = fixed
-menu_halign = left
-menu_valign = bottom
-menu_margin_x = 6
-menu_margin_y = 40
-menu_width = 260
-menu_padding_top = 8
-menu_padding_right = 8
-menu_padding_bottom = 8
-menu_padding_left = 8
-menu_radius = 8
-menu_border = 1
-item_margin_x = 2
-item_margin_y = 2
-item_height = 30
-item_radius = 6
-item_border = 0
-sep_height = 6
-sep_halign = center
-font = DejaVu Sans 10
-icon_size = 22
-icon_theme = $ICONES
-color_menu_bg = #262b33 98
-color_menu_border = #383c4a 100
-color_norm_bg = #262b33 0
-color_norm_fg = #d3dae3 100
-color_sel_bg = #5294e2 100
-color_sel_fg = #ffffff 100
-color_sel_border = #5294e2 100
-color_sep_fg = #383c4a 100
-color_scroll_ind = #5294e2 100
-EOF
-
-  cat > "$TMP/.config/tint2/tint2rc" <<'EOF'
-# fundo 1: painel principal (Arc-Dark base)
-rounded = 0
-border_width = 0
-background_color = #22262e 96
-border_color = #000000 0
-
-# fundo 2: botao Debian azul Arc-Dark
-rounded = 6
-border_width = 0
-background_color = #5294e2 95
-border_color = #000000 0
-
-# fundo 3: programa aberto em segundo plano (linha cinza embaixo)
-rounded = 0
-border_width = 2
-border_sides = B
-background_color = #000000 0
-border_color = #7c818c 85
-
-# fundo 4: programa ativo em foco (linha azul embaixo)
-rounded = 0
-border_width = 2
-border_sides = B
-background_color = #ffffff 8
-border_color = #5294e2 100
-
-# fundo 5: area dos aplicativos abertos (cinza mais claro que a barra)
-rounded = 6
-border_width = 0
-background_color = #2f343f 95
-border_color = #000000 0
-
-panel_items = PTSC
-panel_size = 100% 36
-panel_position = bottom center horizontal
-panel_background_id = 1
-panel_padding = 4 2 6
-panel_layer = top
-strut_policy = follow_size
-wm_menu = 1
-
-button = new
-button_icon = /usr/local/share/icons/debian-branco.svg
-button_lclick_command = menu-sistema
-button_background_id = 2
-button_padding = 10 5
-
-taskbar_mode = single_desktop
-taskbar_padding = 4 0 4
-taskbar_background_id = 5
-task_text = 0
-task_icon = 1
-task_maximum_size = 38 34
-task_padding = 7 4
-task_background_id = 3
-task_active_background_id = 4
-mouse_left = toggle_iconify
-
-systray_padding = 4 2 6
-systray_icon_size = 22
-systray_icon_theme = Papirus-Dark
-systray_sort = none
-
-time1_format = %H:%M
-time2_format = %d/%m/%Y
-time1_font = DejaVu Sans Bold 9
-time2_font = DejaVu Sans 7
-clock_font_color = #d3dae3 100
-clock_padding = 6 0
-clock_lclick_command = gsimplecal
+Plugin {
+  type=dclock
+  Config {
+    ClockFmt=%H:%M%n%d/%m/%Y
+    TooltipFmt=%A, %d de %B de %Y
+    BoldFont=0
+    IconOnly=0
+    CenterText=1
+  }
+}
 EOF
 
   while IFS= read -r -d '' f; do
@@ -845,7 +759,7 @@ EOF
   for g in audio video netdev lpadmin plugdev render; do
     getent group "$g" >/dev/null && usermod -aG "$g" "$USUARIO"
   done
-  ok "Arquivos do Openbox, tint2, picom, jgmenu e volumeicon gravados"
+  ok "Arquivos do LXDE, lxpanel, pcmanfm, Openbox e picom gravados"
 
   etapa "Configurando tela de boot (Plymouth)"
   configurar_plymouth
@@ -874,7 +788,7 @@ EOF
   ok "Cache limpo"
 
   echo -e "\n${C_VERDE}${C_BOLD}  ╭──────────────────────────────────────────────────────╮"
-  echo -e "  │  ✔ INSTALACAO CONCLUIDA COM SUCESSO!                 │"
+  echo -e "  │  ✔ INSTALACAO LXDE CONCLUIDA COM SUCESSO!            │"
   echo -e "  │    Reinicie o sistema com: systemctl reboot          │"
   echo -e "  ╰──────────────────────────────────────────────────────╯${C_RESET}\n"
 }
