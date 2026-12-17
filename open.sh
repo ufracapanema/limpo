@@ -33,7 +33,8 @@ $SUDO apt-get install -y --no-install-recommends \
   lightdm-gtk-greeter \
   network-manager \
   network-manager-gnome \
-  policykit-1 \
+  polkitd \
+  lxpolkit \
   gvfs \
   gvfs-backends \
   pulseaudio \
