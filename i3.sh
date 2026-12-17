@@ -25,6 +25,16 @@ main() {
     nitrogen picom dunst libnotify-bin \
     lxappearance lxpolkit
 
+  echo "=== 2.1. Configurando LightDM para exibir a lista de usuários ==="
+  sudo mkdir -p /etc/lightdm/lightdm.conf.d
+  sudo tee /etc/lightdm/lightdm.conf.d/01-show-users.conf > /dev/null <<'EOF'
+[Seat:*]
+greeter-session=lightdm-gtk-greeter
+greeter-hide-users=false
+greeter-show-manual-login=false
+EOF
+  sudo systemctl enable lightdm
+
   echo "=== 3. Áudio (PipeWire) e Rede (NetworkManager) ==="
   sudo apt install -y \
     pipewire pipewire-audio wireplumber pipewire-pulse \
@@ -62,10 +72,13 @@ main() {
     fonts-font-awesome fonts-powerline fonts-hack-ttf
   fc-cache -fv
 
-  echo "=== 9. Utilitários básicos (Gerenciador de arquivos, brilho, bateria) ==="
+  echo "=== 9. Utilitários básicos (Gerenciador de arquivos, brilho, bateria e pastas) ==="
   sudo apt install -y \
     thunar thunar-archive-plugin thunar-volman gvfs \
-    brightnessctl upower acpi xfce4-power-manager
+    brightnessctl upower acpi xfce4-power-manager \
+    xdg-user-dirs
+
+  xdg-user-dirs-update
 
   echo "=== 10. Definindo Sakura como terminal padrão ==="
   sudo update-alternatives --set x-terminal-emulator /usr/bin/sakura || true
