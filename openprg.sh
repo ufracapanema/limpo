@@ -10,6 +10,9 @@
 #
 # Especificando tema do Plymouth:
 #   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash -s -- SEU_USUARIO --plymouth spinner
+#
+# Apenas Plymouth:
+#   curl -fsSL "ENDERECO_DO_SCRIPT" | sudo bash -s -- --plymouth-only
 
 set -euo pipefail
 
@@ -41,7 +44,7 @@ banner() {
   echo -e "${C_AZUL}${C_BOLD}"
   echo "  ╭──────────────────────────────────────────────────────╮"
   echo "  │       DEBIAN 13 (TRIXIE) • LXDE-CORE PADRÃO          │"
-  echo "  │    Numix • Papirus-Dark • Firefox • Impressão        │"
+  echo "  │    Numix • Papirus-Dark • Firefox • Plymouth         │"
   echo "  ╰──────────────────────────────────────────────────────╯"
   echo -e "${C_RESET}"
 }
@@ -112,6 +115,9 @@ detectar_hardware() {
   echo "$vga_info" | grep -qiE 'intel|8086:' && GPU_VENDORS="$GPU_VENDORS intel"
   echo "$vga_info" | grep -qiE 'amd|ati|radeon|1002:' && GPU_VENDORS="$GPU_VENDORS amd"
   echo "$vga_info" | grep -qiE 'nvidia|10de:' && GPU_VENDORS="$GPU_VENDORS nvidia"
+  echo "$vga_info" | grep -qiE 'vmware|15ad:' && GPU_VENDORS="$GPU_VENDORS vmware"
+  echo "$vga_info" | grep -qiE 'virtualbox|innotek|80ee:' && GPU_VENDORS="$GPU_VENDORS vbox"
+  echo "$vga_info" | grep -qiE 'virtio|red hat|qemu|bochs|qxl|1af4:|1b36:' && GPU_VENDORS="$GPU_VENDORS qemu"
   GPU_VENDORS="$(echo "$GPU_VENDORS" | xargs)"
 
   info "CPU: ${CPU_VENDOR} | Vídeo: ${GPU_VENDORS:-genérico} | VM: ${VM_TYPE}"
@@ -194,6 +200,70 @@ instalar_drivers_hardware() {
   ok "Drivers e otimizações aplicados"
 }
 
+configurar_plymouth() {
+  executar_apt "Pacotes do Plymouth instalados" install -y --no-install-recommends \
+    plymouth plymouth-themes desktop-base initramfs-tools
+
+  for mod in simpledrm "${PLYMOUTH_MODULES[@]}"; do
+    if modinfo "$mod" >/dev/null 2>&1; then
+      grep -qx "$mod" /etc/initramfs-tools/modules 2>/dev/null || echo "$mod" >> /etc/initramfs-tools/modules
+    fi
+  done
+
+  if [[ ! -e /usr/share/plymouth/themes/bgrt/watermark.png ]] && [[ -d /usr/share/plymouth/themes/bgrt ]]; then
+    for wm in \
+      /usr/share/desktop-base/active-theme/plymouth/watermark.png \
+      /usr/share/plymouth/debian-logo.png; do
+      if [[ -f "$wm" ]]; then
+        ln -sf "$wm" /usr/share/plymouth/themes/bgrt/watermark.png
+        break
+      fi
+    done
+  fi
+
+  mkdir -p /etc/initramfs-tools/conf.d
+  echo 'FRAMEBUFFER=y' > /etc/initramfs-tools/conf.d/splash
+
+  if command -v update-grub >/dev/null; then
+    mkdir -p /etc/default/grub.d
+    cat > /etc/default/grub.d/99-plymouth.cfg <<'EOF'
+for _p in quiet splash loglevel=3 vt.global_cursor_default=0; do
+  case " $GRUB_CMDLINE_LINUX_DEFAULT " in
+    *" $_p "*) ;;
+    *) GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT $_p" ;;
+  esac
+done
+GRUB_TIMEOUT=2
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_GFXMODE=auto
+GRUB_GFXPAYLOAD_LINUX=keep
+EOF
+    info "Atualizando GRUB..."
+    update-grub >> "$LOG_FILE" 2>&1
+  else
+    aviso "GRUB não encontrado. Adicione 'quiet splash' ao seu bootloader manualmente."
+  fi
+
+  local tema="$PLYMOUTH_THEME"
+  if [[ ! -f "/usr/share/plymouth/themes/${tema}/${tema}.plymouth" ]]; then
+    if [[ -f /usr/share/plymouth/themes/spinner/spinner.plymouth ]]; then
+      aviso "Tema '${tema}' não encontrado, usando 'spinner'."
+      tema="spinner"
+    else
+      aviso "Tema '${tema}' não encontrado (verifique com: plymouth-set-default-theme --list)."
+      tema=""
+    fi
+  fi
+
+  if [[ -n "$tema" ]]; then
+    plymouth-set-default-theme "$tema" >> "$LOG_FILE" 2>&1
+  fi
+
+  info "Atualizando initramfs (pode levar alguns segundos)..."
+  update-initramfs -u -k all >> "$LOG_FILE" 2>&1
+  ok "Plymouth configurado${tema:+ (tema: $tema)}"
+}
+
 main() {
   [[ $EUID -eq 0 ]] || erro "Execute como root ou com sudo:  curl -fsSL URL | sudo bash"
 
@@ -201,8 +271,13 @@ main() {
   [[ "${ID:-}" == debian && "${VERSION_ID:-}" == 13 ]] || aviso "Este script foi otimizado para o Debian 13 (Trixie)."
 
   local USUARIO=""
+  local ONLY_PLYMOUTH=0
+
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --plymouth-only)
+        ONLY_PLYMOUTH=1
+        ;;
       --plymouth)
         shift
         PLYMOUTH_THEME="${1:-bgrt}"
@@ -214,6 +289,35 @@ main() {
     shift
   done
 
+  : > "$LOG_FILE"
+  export DEBIAN_FRONTEND=noninteractive
+
+  # Modo isolado: apenas Plymouth
+  if [[ "$ONLY_PLYMOUTH" -eq 1 ]]; then
+    ETAPA_TOTAL=3
+    banner
+    etapa "Configurando repositórios e atualizando lista de pacotes"
+    habilitar_repos_debian
+    executar_apt "Repositórios atualizados" update
+    executar_apt "pciutils instalado" install -y --no-install-recommends pciutils
+
+    etapa "Detectando hardware de vídeo"
+    detectar_hardware
+    [[ " $GPU_VENDORS " == *" intel "* ]] && PLYMOUTH_MODULES+=(i915)
+    [[ " $GPU_VENDORS " == *" amd "* ]] && PLYMOUTH_MODULES+=(amdgpu radeon)
+    [[ " $GPU_VENDORS " == *" nvidia "* ]] && PLYMOUTH_MODULES+=(nouveau)
+    [[ "$VM_TYPE" == "kvm" || "$VM_TYPE" == "qemu" ]] && PLYMOUTH_MODULES+=(virtio_gpu qxl bochs)
+    [[ "$VM_TYPE" == "vmware" ]] && PLYMOUTH_MODULES+=(vmwgfx)
+    [[ "$VM_TYPE" == "oracle" || "$VM_TYPE" == "virtualbox" ]] && PLYMOUTH_MODULES+=(vboxvideo)
+    ok "Módulos identificados"
+
+    etapa "Configurando tela de inicialização (Plymouth)"
+    configurar_plymouth
+
+    echo -e "\n${C_VERDE}${C_BOLD}  ✔ Concluído! Reinicie com: systemctl reboot${C_RESET}\n"
+    exit 0
+  fi
+
   if [[ -z "$USUARIO" ]]; then
     USUARIO="${SUDO_USER:-}"
     if [[ -z "$USUARIO" || "$USUARIO" == "root" ]]; then
@@ -221,11 +325,10 @@ main() {
     fi
   fi
 
-  : > "$LOG_FILE"
-  export DEBIAN_FRONTEND=noninteractive
-
   banner
-  [[ -n "$USUARIO" && "$USUARIO" != "root" ]] && info "Usuário alvo: ${C_BOLD}$USUARIO${C_RESET}" || info "Nenhum usuário comum detectado (use: sudo bash -s -- SEU_USUARIO)"
+  [[ -n "$USUARIO" && "$USUARIO" != "root" ]] \
+    && info "Usuário alvo: ${C_BOLD}$USUARIO${C_RESET}" \
+    || info "Nenhum usuário comum detectado (use: sudo bash -s -- SEU_USUARIO)"
   info "Log detalhado: $LOG_FILE"
 
   # 1
@@ -262,30 +365,12 @@ main() {
   apt-get install -y unrar >> "$LOG_FILE" 2>&1 || true
 
   # 6
-  etapa "Instalando tema Numix e ícones Papirus"
+  etapa "Instalando tema Numix, ícones Papirus e fallbacks essenciais"
   executar_apt "Pacotes visuais instalados" install -y --no-install-recommends \
-    numix-gtk-theme papirus-icon-theme
+    numix-gtk-theme papirus-icon-theme adwaita-icon-theme hicolor-icon-theme
 
   # 7
-  etapa "Limpando temas extras e aplicando Numix + Papirus-Dark"
-  if [[ -d /usr/share/themes ]]; then
-    for theme in /usr/share/themes/*; do
-      [[ -e "$theme" ]] || continue
-      case "$(basename "$theme")" in
-        Numix*|Default|Raleigh|Emacs) ;;
-        *) rm -rf "$theme" ;;
-      esac
-    done
-  fi
-  if [[ -d /usr/share/icons ]]; then
-    for icon in /usr/share/icons/*; do
-      [[ -e "$icon" ]] || continue
-      case "$(basename "$icon")" in
-        Papirus*|hicolor|default|locolor|DMZ-*|Adwaita) ;;
-        *) rm -rf "$icon" ;;
-      esac
-    done
-  fi
+  etapa "Aplicando Numix e Papirus-Dark globalmente (mantendo temas padrão)"
   gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark >> "$LOG_FILE" 2>&1 || true
 
   mkdir -p /etc/gtk-2.0 /etc/gtk-3.0
@@ -311,27 +396,11 @@ EOF
       { print }
     ' /etc/xdg/openbox/rc.xml > /etc/xdg/openbox/rc.xml.tmp && mv /etc/xdg/openbox/rc.xml.tmp /etc/xdg/openbox/rc.xml
   fi
-  ok "Numix e Papirus-Dark definidos como padrão"
+  ok "Numix e Papirus-Dark definidos como padrão sem remover dependências"
 
   # 8
-  etapa "Configurando Plymouth (tema: $PLYMOUTH_THEME)"
-  executar_apt "Pacotes do Plymouth instalados" install -y --no-install-recommends \
-    plymouth plymouth-themes initramfs-tools
-  for mod in simpledrm "${PLYMOUTH_MODULES[@]}"; do
-    if modinfo "$mod" >/dev/null 2>&1; then
-      grep -qx "$mod" /etc/initramfs-tools/modules 2>/dev/null || echo "$mod" >> /etc/initramfs-tools/modules
-    fi
-  done
-  if command -v plymouth-set-default-theme >/dev/null 2>&1; then
-    if plymouth-set-default-theme --list | grep -qx "$PLYMOUTH_THEME"; then
-      plymouth-set-default-theme "$PLYMOUTH_THEME" >> "$LOG_FILE" 2>&1
-      info "Atualizando initramfs..."
-      update-initramfs -u -k all >> "$LOG_FILE" 2>&1 || true
-      ok "Plymouth configurado com o tema $PLYMOUTH_THEME"
-    else
-      aviso "Tema '$PLYMOUTH_THEME' não encontrado (use: plymouth-set-default-theme --list)."
-    fi
-  fi
+  etapa "Configurando tela de boot (Plymouth + GRUB + initramfs)"
+  configurar_plymouth
 
   # 9
   etapa "Configurando LightDM, Firefox ESR e teclado ABNT2"
@@ -358,19 +427,41 @@ EOF
   ok "LightDM (com lista de usuários), Firefox e ABNT2 configurados"
 
   # 10
-  etapa "Configurando permissões e pasta do usuário"
+  etapa "Configurando painel LXDE, permissões e pasta do usuário"
   if [[ -n "$USUARIO" && "$USUARIO" != "root" ]] && id "$USUARIO" &>/dev/null; then
     usermod -aG sudo,lpadmin "$USUARIO"
     local CASA GRUPO
     CASA="$(getent passwd "$USUARIO" | cut -d: -f6)"
     GRUPO="$(id -gn "$USUARIO")"
-    mkdir -p "$CASA/.config/gtk-3.0" "$CASA/.config/openbox"
+
+    mkdir -p "$CASA/.config/gtk-3.0" "$CASA/.config/openbox" "$CASA/.config/lxsession/LXDE"
     cp -f /etc/gtk-3.0/settings.ini "$CASA/.config/gtk-3.0/settings.ini"
     cp -f /etc/gtk-2.0/gtkrc "$CASA/.gtkrc-2.0"
-    [[ -f /etc/xdg/openbox/rc.xml ]] && cp -f /etc/xdg/openbox/rc.xml "$CASA/.config/openbox/rc.xml"
-    chown -R "$USUARIO:$GRUPO" "$CASA/.config/gtk-3.0" "$CASA/.config/openbox" "$CASA/.gtkrc-2.0"
+    [[ -f /etc/xdg/openbox/rc.xml ]] && cp -f /etc/xdg/openbox/rc.xml "$CASA/.config/openbox/lxde-rc.xml"
+
+    # Configura a sessão LXDE para o painel (lxpanel) já iniciar com Numix + Papirus-Dark
+    cat > "$CASA/.config/lxsession/LXDE/desktop.conf" <<'EOF'
+[Session]
+window_manager=openbox-lxde
+windows_manager/command=openbox
+windows_manager/session=LXDE
+panel/command=lxpanel
+panel/session=LXDE
+file_manager/command=pcmanfm
+file_manager/session=LXDE
+polkit/command=lxpolkit
+
+[GTK]
+sNet/ThemeName=Numix
+sNet/IconThemeName=Papirus-Dark
+sGtk/FontName=Sans 10
+iNet/EnableEventSounds=0
+iNet/EnableInputFeedbackSounds=0
+EOF
+
+    chown -R "$USUARIO:$GRUPO" "$CASA/.config/gtk-3.0" "$CASA/.config/openbox" "$CASA/.config/lxsession" "$CASA/.gtkrc-2.0"
     runuser -u "$USUARIO" -- xdg-user-dirs-update >> "$LOG_FILE" 2>&1 || true
-    ok "Usuário '$USUARIO' adicionado aos grupos sudo e lpadmin"
+    ok "Painel LXDE (Numix/Papirus-Dark) e grupos sudo/lpadmin aplicados para '$USUARIO'"
   else
     aviso "Etapa de usuário pulada (nenhum usuário comum informado)."
   fi
