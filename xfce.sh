@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# Debian 13 (trixie) + XFCE mínimo, visual Windows XP em tema escuro
+# Debian 13 (trixie) + XFCE mínimo, visual Windows XP em tema escuro (Leve)
 # Uso (como root):  curl -fsSL URL_DO_SCRIPT | sh
 # Escolher usuário: curl -fsSL URL_DO_SCRIPT | USUARIO=joao sh
 # ==============================================================================
@@ -153,13 +153,13 @@ fi
 # ==============================================================================
 # BLOCO 4: XFCE MÍNIMO, TEMAS GLOBAIS (PAPIRUS) E LIGHTDM
 # ==============================================================================
-printf "\n=== [4/8] Instalando XFCE, temas e LightDM ===\n"
+printf "\n=== [4/8] Instalando XFCE, temas e LightDM (sem picom) ===\n"
 apt-get install -y --no-install-recommends \
     xfce4-session xfwm4 xfdesktop4 xfce4-settings xfce4-panel xfconf \
     xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin \
     xfce4-power-manager xfce4-power-manager-plugins upower \
     xfce4-notifyd xfce4-terminal xfce4-taskmanager \
-    picom lxpolkit arc-theme papirus-icon-theme hicolor-icon-theme \
+    lxpolkit arc-theme papirus-icon-theme hicolor-icon-theme \
     librsvg2-common fonts-dejavu-core fonts-liberation \
     xdg-user-dirs xdg-utils desktop-file-utils at-spi2-core \
     lightdm lightdm-gtk-greeter accountsservice
@@ -187,7 +187,6 @@ gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark || true
 # BLOCO 5: REDE, BLUETOOTH, ÁUDIO, IMPRESSÃO, PROGRAMAS, FLATPAK E ONLYOFFICE
 # ==============================================================================
 printf "\n=== [5/8] Instalando rede, Bluetooth, programas, Flatpak e OnlyOffice ===\n"
-# Removido 'arandr' para manter apenas o gerenciador de telas padrão do XFCE
 apt-get install -y --no-install-recommends \
     network-manager network-manager-gnome wpasupplicant iw \
     bluez blueman libspa-0.2-bluetooth \
@@ -219,7 +218,6 @@ for app in \
             sed -i '/^NoDisplay=/d' "/usr/local/share/applications/$app"
             printf "\nNoDisplay=true\n" >> "/usr/local/share/applications/$app"
         else
-            # Remove a categoria Settings; quando o app já pertence a outra categoria
             sed -i -E 's/(^Categories=.*)Settings;/\1/g' "/usr/local/share/applications/$app"
         fi
     fi
@@ -278,7 +276,7 @@ if [ -d "$CFG/xfce4" ]; then
     mv "$CFG/xfce4" "$CFG/xfce4.bak.$(date +%Y%m%d-%H%M%S)"
 fi
 mkdir -p "$XML" "$CFG/xfce4/panel/launcher-4" "$CFG/xfce4/panel/launcher-5" \
-    "$CFG/autostart" "$CFG/picom" "$CFG/gtk-3.0" "$HOME_DIR/.local/bin"
+    "$CFG/autostart" "$CFG/gtk-3.0" "$HOME_DIR/.local/bin"
 
 cat > "$HOME_DIR/.xprofile" << 'EOF'
 export LANG=pt_BR.UTF-8
@@ -308,7 +306,7 @@ cat > "$XML/xsettings.xml" << EOF
 </channel>
 EOF
 
-# --- 7.2: Janelas ---
+# --- 7.2: Janelas e compositor nativo leve do XFCE ---
 cat > "$XML/xfwm4.xml" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfwm4" version="1.0">
@@ -316,7 +314,10 @@ cat > "$XML/xfwm4.xml" << EOF
     <property name="theme" type="string" value="$TEMA_GTK"/>
     <property name="button_layout" type="string" value="O|HMC"/>
     <property name="title_alignment" type="string" value="left"/>
-    <property name="use_compositing" type="bool" value="false"/>
+    <property name="use_compositing" type="bool" value="true"/>
+    <property name="show_frame_shadow" type="bool" value="true"/>
+    <property name="show_popup_shadow" type="bool" value="true"/>
+    <property name="vblank_mode" type="string" value="auto"/>
     <property name="workspace_count" type="int" value="1"/>
   </property>
 </channel>
@@ -435,46 +436,7 @@ EOF
 cp /usr/share/applications/firefox-esr.desktop "$CFG/xfce4/panel/launcher-4/"
 cp /usr/share/applications/thunar.desktop "$CFG/xfce4/panel/launcher-5/"
 
-# --- 7.5: Picom ---
-if systemd-detect-virt --vm --quiet; then
-    BACKEND="xrender"
-else
-    BACKEND="glx"
-fi
-
-cat > "$CFG/picom/picom.conf" << EOF
-backend = "$BACKEND";
-vsync = true;
-corner-radius = 8;
-detect-rounded-corners = true;
-detect-client-opacity = true;
-shadow = true;
-shadow-radius = 10;
-shadow-opacity = 0.35;
-shadow-offset-x = -8;
-shadow-offset-y = -8;
-fading = false;
-
-rounded-corners-exclude = [
-  "window_type = 'dock'",
-  "window_type = 'desktop'",
-  "fullscreen"
-];
-shadow-exclude = [
-  "window_type = 'dock'",
-  "window_type = 'desktop'",
-  "_GTK_FRAME_EXTENTS@"
-];
-EOF
-
-cat > "$CFG/autostart/picom.desktop" << EOF
-[Desktop Entry]
-Type=Application
-Name=Picom
-Exec=picom --config "$CFG/picom/picom.conf"
-OnlyShowIn=XFCE;
-EOF
-
+# --- 7.5: Agente de autenticação (sem picom) ---
 cat > "$CFG/autostart/lxpolkit.desktop" << 'EOF'
 [Desktop Entry]
 Type=Application
