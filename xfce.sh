@@ -112,37 +112,26 @@ apt-get install -y --no-install-recommends \
     firmware-atheros firmware-brcm80211 firmware-amd-graphics firmware-sof-signed \
     plymouth plymouth-themes desktop-base
 
-# Processador
 CPU_MODEL=$(awk -F: '/model name/ {print $2; exit}' /proc/cpuinfo | sed 's/^ *//')
 printf " -> Processador detectado: %s\n" "${CPU_MODEL:-desconhecido}"
 if grep -q GenuineIntel /proc/cpuinfo; then
-    printf " -> Instalando microcode Intel...\n"
     apt-get install -y --no-install-recommends intel-microcode
 elif grep -q AuthenticAMD /proc/cpuinfo; then
-    printf " -> Instalando microcode AMD...\n"
     apt-get install -y --no-install-recommends amd64-microcode
 fi
 
-# Placa de Vídeo (GPU)
 GPU_INFO=$(lspci -nn | grep -iE 'vga|3d|display' || true)
 printf " -> Placa(s) de vídeo detectada(s):\n%s\n" "${GPU_INFO:-Nenhuma detectada via PCI}"
 
 if echo "$GPU_INFO" | grep -iq 'nvidia'; then
-    printf " -> GPU NVIDIA detectada. Instalando drivers proprietários e headers...\n"
     apt-get install -y --no-install-recommends \
-        linux-headers-$(uname -r) nvidia-driver nvidia-settings mesa-vulkan-drivers || {
-            printf "    AVISO: Falha ao instalar nvidia-driver específico, mantendo driver padrão.\n"
-        }
+        linux-headers-$(uname -r) nvidia-driver nvidia-settings mesa-vulkan-drivers || true
 fi
-
 if echo "$GPU_INFO" | grep -iqE 'amd|ati|radeon'; then
-    printf " -> GPU AMD detectada. Instalando drivers Mesa/Vulkan/VA-API...\n"
     apt-get install -y --no-install-recommends \
         firmware-amd-graphics mesa-vulkan-drivers mesa-va-drivers libglx-mesa0
 fi
-
 if echo "$GPU_INFO" | grep -iq 'intel'; then
-    printf " -> GPU Intel detectada. Instalando drivers de aceleração de vídeo/Vulkan...\n"
     apt-get install -y --no-install-recommends \
         intel-media-va-driver-non-free mesa-vulkan-drivers libglx-mesa0
 fi
@@ -175,7 +164,6 @@ apt-get install -y --no-install-recommends \
     xdg-user-dirs xdg-utils desktop-file-utils at-spi2-core \
     lightdm lightdm-gtk-greeter accountsservice
 
-# Tema de ícones Papirus-Dark e Arc-Dark como padrão global do sistema (GTK3/GTK2)
 mkdir -p /etc/gtk-3.0 /etc/xdg/gtk-3.0
 cat > /etc/gtk-3.0/settings.ini << EOF
 [Settings]
@@ -192,7 +180,6 @@ gtk-icon-theme-name="$TEMA_ICONES"
 gtk-font-name="DejaVu Sans 10"
 EOF
 
-# Garante que o cache do tema Papirus-Dark esteja atualizado
 gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark || true
 
 
@@ -200,6 +187,7 @@ gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark || true
 # BLOCO 5: REDE, BLUETOOTH, ÁUDIO, IMPRESSÃO, PROGRAMAS, FLATPAK E ONLYOFFICE
 # ==============================================================================
 printf "\n=== [5/8] Instalando rede, Bluetooth, programas, Flatpak e OnlyOffice ===\n"
+# Removido 'arandr' para manter apenas o gerenciador de telas padrão do XFCE
 apt-get install -y --no-install-recommends \
     network-manager network-manager-gnome wpasupplicant iw \
     bluez blueman libspa-0.2-bluetooth \
@@ -209,18 +197,40 @@ apt-get install -y --no-install-recommends \
     thunar thunar-volman thunar-archive-plugin tumbler \
     gvfs gvfs-backends gvfs-fuse \
     firefox-esr firefox-esr-l10n-pt-br \
-    arandr hardinfo2 fastfetch \
+    hardinfo2 fastfetch \
     xarchiver zip unzip 7zip unrar bzip2 xz-utils zstd lz4 lzip lzop arj cabextract \
     gnome-disk-utility udisks2 ntfs-3g exfatprogs dosfstools \
     btrfs-progs xfsprogs f2fs-tools hfsprogs \
     flatpak xdg-desktop-portal-gtk
+
+# Remove duplicatas na aba "Configurações" do menu e oculta preferências do painel
+mkdir -p /usr/local/share/applications
+for app in \
+    panel-preferences.desktop \
+    nm-connection-editor.desktop \
+    blueman-manager.desktop \
+    system-config-printer.desktop \
+    org.gnome.DiskUtility.desktop \
+    pavucontrol.desktop \
+    xfce4-power-manager-settings.desktop; do
+    if [ -f "/usr/share/applications/$app" ]; then
+        cp "/usr/share/applications/$app" "/usr/local/share/applications/$app"
+        if [ "$app" = "panel-preferences.desktop" ]; then
+            sed -i '/^NoDisplay=/d' "/usr/local/share/applications/$app"
+            printf "\nNoDisplay=true\n" >> "/usr/local/share/applications/$app"
+        else
+            # Remove a categoria Settings; quando o app já pertence a outra categoria
+            sed -i -E 's/(^Categories=.*)Settings;/\1/g' "/usr/local/share/applications/$app"
+        fi
+    fi
+done
+update-desktop-database /usr/local/share/applications || true
 
 flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 if ! flatpak install -y --noninteractive flathub org.onlyoffice.desktopeditors; then
     AVISO_OFFICE=1
 fi
 
-# LightDM: usuário listado e já selecionado, tema escuro, wallpaper do Debian
 mkdir -p /etc/lightdm/lightdm.conf.d /etc/lightdm/lightdm-gtk-greeter.conf.d
 cat > /etc/lightdm/lightdm.conf.d/90-xfce-xp.conf << 'EOF'
 [Seat:*]
@@ -246,13 +256,13 @@ chown -R lightdm:lightdm /var/lib/lightdm/.cache
 
 
 # ==============================================================================
-# BLOCO 6: BLOQUEIO DA BARRA DE TAREFAS (KIOSK)
+# BLOCO 6: BLOQUEIO TOTAL DA BARRA DE TAREFAS (KIOSK)
 # ==============================================================================
-printf "\n=== [6/8] Bloqueando edição da barra de tarefas para usuários comuns ===\n"
+printf "\n=== [6/8] Bloqueando edição e botão direito da barra de tarefas ===\n"
 mkdir -p /etc/xdg/xfce4/kiosk
 cat > /etc/xdg/xfce4/kiosk/kioskrc << 'EOF'
 [xfce4-panel]
-CustomizePanel=root
+CustomizePanel=NONE
 EOF
 
 
@@ -270,7 +280,6 @@ fi
 mkdir -p "$XML" "$CFG/xfce4/panel/launcher-4" "$CFG/xfce4/panel/launcher-5" \
     "$CFG/autostart" "$CFG/picom" "$CFG/gtk-3.0" "$HOME_DIR/.local/bin"
 
-# Força pt_BR e Papirus na sessão do usuário
 cat > "$HOME_DIR/.xprofile" << 'EOF'
 export LANG=pt_BR.UTF-8
 export LC_ALL=pt_BR.UTF-8
@@ -299,7 +308,7 @@ cat > "$XML/xsettings.xml" << EOF
 </channel>
 EOF
 
-# --- 7.2: Janelas (botões à direita, como no XP) ---
+# --- 7.2: Janelas ---
 cat > "$XML/xfwm4.xml" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfwm4" version="1.0">
@@ -329,10 +338,10 @@ cat > "$XML/xfce4-desktop.xml" << 'EOF'
 </channel>
 EOF
 
-# --- 7.4: Barra de tarefas (travada via position-locked e kioskrc) ---
+# --- 7.4: Barra de tarefas (travada com locked="true" + kioskrc) ---
 cat > "$XML/xfce4-panel.xml" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
-<channel name="xfce4-panel" version="1.0">
+<channel name="xfce4-panel" version="1.0" locked="*" unlocked="root">
   <property name="configver" type="int" value="2"/>
   <property name="panels" type="array">
     <value type="int" value="1"/>
@@ -360,11 +369,7 @@ cat > "$XML/xfce4-panel.xml" << 'EOF'
     </property>
   </property>
   <property name="plugins" type="empty">
-    <property name="plugin-1" type="string" value="whiskermenu">
-      <property name="button-title" type="string" value="Iniciar"/>
-      <property name="show-button-title" type="bool" value="true"/>
-      <property name="button-icon" type="string" value="distributor-logo-debian"/>
-    </property>
+    <property name="plugin-1" type="string" value="whiskermenu"/>
     <property name="plugin-2" type="string" value="separator"/>
     <property name="plugin-3" type="string" value="showdesktop"/>
     <property name="plugin-4" type="string" value="launcher">
@@ -408,10 +413,29 @@ cat > "$XML/xfce4-panel.xml" << 'EOF'
 </channel>
 EOF
 
+# Configuração detalhada do Whisker Menu (plugin-1)
+cat > "$CFG/xfce4/panel/whiskermenu-1.rc" << 'EOF'
+favorites=firefox-esr.desktop,thunar.desktop,xfce4-terminal.desktop
+button-title=
+button-icon=distributor-logo-debian
+show-button-title=false
+show-button-icon=true
+view-mode=2
+launcher-show-name=true
+launcher-show-description=true
+launcher-show-tooltip=true
+hover-switch-category=true
+category-show-name=true
+position-search-alternate=true
+position-categories-alternate=true
+position-commands-alternate=false
+display-recent=false
+EOF
+
 cp /usr/share/applications/firefox-esr.desktop "$CFG/xfce4/panel/launcher-4/"
 cp /usr/share/applications/thunar.desktop "$CFG/xfce4/panel/launcher-5/"
 
-# --- 7.5: Picom (cantos arredondados sem pontas pretas) ---
+# --- 7.5: Picom ---
 if systemd-detect-virt --vm --quiet; then
     BACKEND="xrender"
 else
@@ -459,7 +483,7 @@ Exec=lxpolkit
 OnlyShowIn=XFCE;
 EOF
 
-# --- 7.6: Papel de parede do Debian (aplicado só no primeiro login) ---
+# --- 7.6: Papel de parede inicial ---
 cat > "$HOME_DIR/.local/bin/wallpaper-inicial.sh" << EOF
 #!/bin/sh
 sleep 4
