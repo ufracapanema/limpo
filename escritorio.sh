@@ -121,12 +121,24 @@ step_install_hardware_conditional() {
     echo "Bluetooth não detectado: pulando."
   fi
 
-  # Bateria / Notebook (só se detectar bateria)
+# Bateria / Notebook (só se detectar bateria)
   if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
-    echo "Bateria detectada (notebook): instalando cbatticon..."
-    apt-get install -y --no-install-recommends cbatticon
+    echo "Bateria detectada (notebook): instalando cbatticon e ativando toque no touchpad..."
+    apt-get install -y --no-install-recommends cbatticon xserver-xorg-input-libinput
+
+    mkdir -p /etc/X11/xorg.conf.d
+    cat >/etc/X11/xorg.conf.d/30-touchpad.conf <<'EOF'
+Section "InputClass"
+    Identifier "touchpad"
+    Driver "libinput"
+    MatchIsTouchpad "on"
+    Option "Tapping" "on"
+    Option "TappingButtonMap" "lrm"
+    Option "NaturalScrolling" "false"
+EndSection
+EOF
   else
-    echo "Desktop sem bateria detectado: pulando cbatticon."
+    echo "Desktop sem bateria detectado: pulando cbatticon e configuração de touchpad."
   fi
 
   # Drivers de vídeo (análise via lspci)
