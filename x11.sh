@@ -100,6 +100,7 @@ apt-get install -y --no-install-recommends \
     chromium-l10n \
     lxterminal \
     pcmanfm \
+    desktop-base \
     gvfs \
     gvfs-backends \
     gvfs-fuse \
@@ -152,7 +153,7 @@ cat << 'EOF' > /etc/lightdm/lightdm-gtk-greeter.conf
 theme-name=Orchis-Dark
 icon-theme-name=Papirus-Dark
 font-name=DejaVu Sans 10
-background=#1e1e1e
+background=/usr/share/images/desktop-base/default
 EOF
 
 systemctl set-default graphical.target
@@ -178,7 +179,15 @@ if [ -n "$USUARIO" ]; then
     mkdir -p "$HOME_DIR/.config/rofi"
     mkdir -p "$HOME_DIR/.config/gtk-3.0"
     mkdir -p "$HOME_DIR/.config/gtk-4.0"
+    mkdir -p "$HOME_DIR/.config/pcmanfm/default"
     mkdir -p "$HOME_DIR/.local/share/applications"
+
+    cat << 'EOF' > "$HOME_DIR/.config/pcmanfm/default/desktop-items-0.conf"
+[*]
+wallpaper_mode=crop
+wallpaper=/usr/share/images/desktop-base/default
+desktop_bg=#1e1e1e
+EOF
 
     su - "$USUARIO" -c "LANG=pt_BR.UTF-8 xdg-user-dirs-update --force" || true
 
@@ -213,8 +222,8 @@ EOF
 # Garante teclado ABNT2 na sessão Xorg
 setxkbmap -model abnt2 -layout br &
 
-# Cor de fundo escura alinhada ao tema Orchis-Dark
-xsetroot -solid "#1e1e1e" &
+# Papel de parede oficial do Debian e ícones via PCManFM
+pcmanfm --desktop &
 
 # Inicia o painel inferior Tint2
 tint2 &
