@@ -1,133 +1,15 @@
-#!/usr/bin/env bash
-set -euo pipefail
+bash -c '
+set -e
 
-# ==============================================================================
-# Debian 13 (Trixie) - Desktop Mínimo de Escritório (Openbox + Tint2 + LXDE)
-# Saída padrão em tempo real, função main() e jgmenu fixo à esquerda.
-# ==============================================================================
+echo "===> 1/5 Trocando vim por mousepad e removendo xterm..."
+sudo apt-get purge -y vim vim-runtime xterm 2>/dev/null || true
+sudo apt-get install -y --no-install-recommends mousepad xserver-xorg-input-libinput
+sudo apt-get autoremove -y
 
-LOG_FILE="/var/log/debian13-minimo-desktop.log"
-TOTAL_STEPS=9
-CURRENT_STEP=0
-
-# Cores simples para os cabeçalhos das etapas
-C_RESET="\e[0m"
-C_BOLD="\e[1m"
-C_BLUE="\e[34m"
-C_GREEN="\e[32m"
-C_RED="\e[31m"
-
-on_error() {
-  local exit_code=$?
-  local line_no=$1
-  echo ""
-  echo -e "${C_RED}${C_BOLD}[✗] ERRO na linha ${line_no} (código ${exit_code}). A instalação foi interrompida.${C_RESET}"
-  echo -e "Consulte o log em: ${LOG_FILE}"
-  exit "$exit_code"
-}
-trap 'on_error $LINENO' ERR
-
-run_step() {
-  local label="$1"
-  shift
-  CURRENT_STEP=$(( CURRENT_STEP + 1 ))
-  echo ""
-  echo -e "${C_BLUE}${C_BOLD}===> [${CURRENT_STEP}/${TOTAL_STEPS}] ${label}${C_RESET}"
-  "$@"
-  echo -e "${C_GREEN}${C_BOLD}[✓] [${CURRENT_STEP}/${TOTAL_STEPS}] ${label} concluído.${C_RESET}"
-}
-
-# ------------------------------------------------------------------------------
-# Verificações iniciais e usuário alvo
-# ------------------------------------------------------------------------------
-detect_target_user() {
-  if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
-    TARGET_USER="$SUDO_USER"
-  else
-    TARGET_USER="$(awk -F: '$3 >= 1000 && $3 < 65534 { print $1; exit }' /etc/passwd || true)"
-  fi
-
-  if [[ -z "${TARGET_USER:-}" ]]; then
-    echo -e "${C_RED}Nenhum usuário comum encontrado. Crie um usuário antes de rodar o script.${C_RESET}"
-    exit 1
-  fi
-
-  TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
-}
-
-check_requirements() {
-  if [[ $EUID -ne 0 ]]; then
-    echo -e "${C_RED}Execute como root: sudo bash $0${C_RESET}"
-    exit 1
-  fi
-
-  if [[ ! -f /etc/os-release ]] || ! grep -q "debian" /etc/os-release; then
-    echo -e "${C_RED}Este script foi feito exclusivamente para Debian.${C_RESET}"
-    exit 1
-  fi
-
-  detect_target_user
-}
-
-# ------------------------------------------------------------------------------
-# Etapas de instalação
-# ------------------------------------------------------------------------------
-step_update_system() {
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update
-  apt-get full-upgrade -y
-}
-
-step_install_base_desktop() {
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y --no-install-recommends \
-    xorg xinit \
-    openbox obconf \
-    tint2 jgmenu gsimplecal \
-    lightdm lightdm-gtk-greeter \
-    plymouth plymouth-themes \
-    feh azote desktop-base x11-xserver-utils \
-    python3 \
-    papirus-icon-theme arc-theme lxappearance
-}
-
-step_install_office_and_apps() {
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y --no-install-recommends \
-    firefox-esr \
-    pcmanfm gvfs gvfs-backends \
-    ntfs-3g exfatprogs dosfstools btrfs-progs f2fs-tools udisks2 \
-    xarchiver zip unzip p7zip-full unrar-free \
-    gdebi \
-    evince gpicview xfce4-screenshooter \
-    galculator lxterminal lxtask lxrandr \
-    hardinfo2 \
-    cups system-config-printer printer-driver-all \
-    fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-dejavu \
-    network-manager network-manager-gnome \
-    pipewire-audio pavucontrol volumeicon-alsa \
-    ffmpeg libavcodec-extra \
-    gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly
-}
-
-step_install_hardware_conditional() {
-  export DEBIAN_FRONTEND=noninteractive
-
-  # Bluetooth (só se detectar adaptador)
-  if [[ -d /sys/class/bluetooth ]] && [[ -n "$(ls -A /sys/class/bluetooth 2>/dev/null)" ]]; then
-    echo "Bluetooth detectado: instalando bluez e blueman..."
-    apt-get install -y --no-install-recommends bluez blueman
-  else
-    echo "Bluetooth não detectado: pulando."
-  fi
-
-# Bateria / Notebook (só se detectar bateria)
-  if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
-    echo "Bateria detectada (notebook): instalando cbatticon e ativando toque no touchpad..."
-    apt-get install -y --no-install-recommends cbatticon xserver-xorg-input-libinput
-
-    mkdir -p /etc/X11/xorg.conf.d
-    cat >/etc/X11/xorg.conf.d/30-touchpad.conf <<'EOF'
+echo "===> 2/5 Ativando toque no touchpad (notebook)..."
+if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
+  sudo mkdir -p /etc/X11/xorg.conf.d
+  sudo tee /etc/X11/xorg.conf.d/30-touchpad.conf >/dev/null <<EOF
 Section "InputClass"
     Identifier "touchpad"
     Driver "libinput"
@@ -137,266 +19,11 @@ Section "InputClass"
     Option "NaturalScrolling" "false"
 EndSection
 EOF
-  else
-    echo "Desktop sem bateria detectado: pulando cbatticon e configuração de touchpad."
-  fi
-
-  # Drivers de vídeo (análise via lspci)
-  if command -v lspci >/dev/null 2>&1; then
-    local vga_info
-    vga_info="$(lspci | grep -iE 'vga|3d|display' || true)"
-    echo "Placa(s) de vídeo encontrada(s): $vga_info"
-
-    if echo "$vga_info" | grep -iqE "intel|amd|ati|radeon"; then
-      apt-get install -y --no-install-recommends mesa-vulkan-drivers
-    fi
-    if echo "$vga_info" | grep -iqE "amd|ati|radeon"; then
-      apt-get install -y --no-install-recommends firmware-amd-graphics || true
-    fi
-    if echo "$vga_info" | grep -iq "nvidia"; then
-      echo "GPU NVIDIA detectada: instalando driver livre/base (nvidia-detect disponível para proprietário se desejar)."
-      apt-get install -y --no-install-recommends nvidia-detect || true
-    fi
-  fi
-}
-
-step_install_flatpak_onlyoffice() {
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y --no-install-recommends flatpak
-  flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-  flatpak install -y --noninteractive flathub org.onlyoffice.desktopeditors
-}
-
-step_configure_lightdm_and_plymouth() {
-  # LightDM: mostrar lista de usuários + tema escuro
-  mkdir -p /etc/lightdm/lightdm.conf.d
-  cat >/etc/lightdm/lightdm.conf.d/50-show-users.conf <<'EOF'
-[Seat:*]
-greeter-hide-users=false
-greeter-show-manual-login=false
-EOF
-
-  cat >/etc/lightdm/lightdm-gtk-greeter.conf <<'EOF'
-[greeter]
-theme-name = Arc-Dark
-icon-theme-name = Papirus-Dark
-background = #2f343f
-clock-format = %d/%m/%Y  %H:%M
-indicators = ~host;~spacer;~clock;~spacer;~session;~a11y;~power
-EOF
-
-  # Plymouth: tema spinfinity + quiet splash no GRUB
-  plymouth-set-default-theme -R spinfinity || true
-
-  if [[ -f /etc/default/grub ]]; then
-    if ! grep -q "splash" /etc/default/grub; then
-      sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\([^"]*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 quiet splash"/' /etc/default/grub
-    fi
-    update-grub || true
-  fi
-
-  systemctl enable lightdm NetworkManager cups
-}
-
-step_configure_jgmenu() {
-  local bin_dir="${TARGET_HOME}/.local/bin"
-  local jg_dir="${TARGET_HOME}/.config/jgmenu"
-  mkdir -p "$bin_dir" "$jg_dir"
-
-  cat >"${bin_dir}/jgmenu-limpo.py" <<'PYEOF'
-#!/usr/bin/env python3
-import re
-import configparser
-from pathlib import Path
-
-SEARCH_DIRS = [
-    Path("/usr/share/applications"),
-    Path("/var/lib/flatpak/exports/share/applications"),
-    Path.home() / ".local/share/applications",
-    Path.home() / ".local/share/flatpak/exports/share/applications",
-]
-
-CATEGORY_PRIORITY = [
-    ("Office", "Escritório", "applications-office"),
-    ("Network", "Internet", "applications-internet"),
-    ("Graphics", "Gráficos", "applications-graphics"),
-    ("AudioVideo", "Multimídia", "applications-multimedia"),
-    ("Utility", "Utilitários", "applications-utilities"),
-    ("System", "Sistema", "applications-system"),
-]
-
-IGNORED_CATEGORIES = {
-    "Settings", "DesktopSettings", "HardwareSettings",
-    "PackageManager", "X-GNOME-Settings-Panel", "X-LXDE-Settings"
-}
-
-# Firefox e LXTerminal aparecem nas categorias; apenas configs e xterm/uxterm ficam ocultos
-HIDDEN_NAMES = {
-    "azote", "lxrandr", "lxappearance", "pavucontrol",
-    "system-config-printer", "obconf", "openbox",
-    "xterm", "uxterm"
-}
-
-def parse_desktop(path: Path):
-    cp = configparser.ConfigParser(interpolation=None)
-    try:
-        cp.read(path, encoding="utf-8")
-    except Exception:
-        return None
-    if "Desktop Entry" not in cp:
-        return None
-    entry = cp["Desktop Entry"]
-    if entry.get("Type") != "Application":
-        return None
-    if entry.get("NoDisplay", "").lower() == "true":
-        return None
-    if entry.get("Hidden", "").lower() == "true":
-        return None
-
-    name = entry.get("Name[pt_BR]") or entry.get("Name") or ""
-    exec_cmd = entry.get("Exec") or ""
-    icon = entry.get("Icon") or "application-x-executable"
-    cats_raw = entry.get("Categories") or ""
-    if not name or not exec_cmd:
-        return None
-
-    exec_cmd = re.sub(r"\s+%[fFuUdDnNickvm]", "", exec_cmd).strip()
-    cats = {c.strip() for c in cats_raw.split(";") if c.strip()}
-    return name, exec_cmd, icon, cats
-
-def main():
-    buckets = {key: [] for key, _, _ in CATEGORY_PRIORITY}
-    seen_names = set()
-
-    for d in SEARCH_DIRS:
-        if not d.exists():
-            continue
-        for desktop_file in sorted(d.glob("*.desktop")):
-            parsed = parse_desktop(desktop_file)
-            if not parsed:
-                continue
-            name, exec_cmd, icon, cats = parsed
-            name_low = name.lower()
-
-            if name_low in seen_names or any(h in name_low for h in HIDDEN_NAMES):
-                continue
-
-            if cats and cats.issubset(IGNORED_CATEGORIES):
-                continue
-            if "Settings" in cats and not (cats & {"Office", "Network", "Graphics", "AudioVideo"}):
-                continue
-
-            for key, _, _ in CATEGORY_PRIORITY:
-                if key in cats:
-                    buckets[key].append((name, exec_cmd, icon))
-                    seen_names.add(name_low)
-                    break
-
-    # Garante Firefox em Internet e LXTerminal em Sistema mesmo se o .desktop variar
-    if not any("firefox" in n.lower() for n, _, _ in buckets["Network"]):
-        buckets["Network"].append(("Firefox ESR", "firefox-esr", "firefox-esr"))
-    if not any("lxterminal" in n.lower() for n, _, _ in buckets["System"]):
-        buckets["System"].append(("LXTerminal", "lxterminal", "utilities-terminal"))
-
-    # Favoritos no topo
-    print("Navegador,firefox-esr,firefox-esr")
-    print("Gerenciador de Arquivos,pcmanfm,system-file-manager")
-    print("Terminal,lxterminal,utilities-terminal")
-    print("^sep()")
-
-    # Categorias principais
-    for key, label, icon in CATEGORY_PRIORITY:
-        items = sorted(buckets[key], key=lambda x: x[0].lower())
-        if not items:
-            continue
-        print(f"{label},^checkout({key}),{icon}")
-
-    # Submenu Configurações (Opção B)
-    print("^sep()")
-    print("Configurações,^checkout(CONFIG),preferences-system")
-
-    # Botões de energia
-    print("^sep()")
-    print("Encerrar sessão,openbox --exit,system-log-out")
-    print("Reiniciar,systemctl reboot,system-reboot")
-    print("Desligar,systemctl poweroff,system-shutdown")
-
-    for key, label, _ in CATEGORY_PRIORITY:
-        items = sorted(buckets[key], key=lambda x: x[0].lower())
-        if not items:
-            continue
-        print(f"\n^tag({key})")
-        for name, exec_cmd, icon in items:
-            safe_name = name.replace(",", " ")
-            print(f"{safe_name},{exec_cmd},{icon}")
-
-    print("\n^tag(CONFIG)")
-    print("Papel de Parede,azote,preferences-desktop-wallpaper")
-    print("Barra de Tarefas (Tint2),tint2conf,preferences-system-windows")
-    print("Monitor e Resolução,lxrandr,video-display")
-    print("Aparência e Ícones,lxappearance,preferences-desktop-theme")
-    print("Volume e Áudio,pavucontrol,audio-volume-high")
-    print("Impressoras,system-config-printer,printer")
-    print("Janelas do Openbox,obconf,preferences-system-windows")
-
-if __name__ == "__main__":
-    main()
-PYEOF
-  chmod +x "${bin_dir}/jgmenu-limpo.py"
-
-  # Fixo no canto esquerdo inferior, colado acima da barra do Tint2 (34px)
-  cat >"${jg_dir}/jgmenurc" <<EOF
-tint2_look = 0
-csv_cmd = python3 ${bin_dir}/jgmenu-limpo.py
-position_mode = fixed
-menu_halign = left
-menu_valign = bottom
-menu_margin_x = 0
-menu_margin_y = 34
-stay_alive = 1
-icon_theme = Papirus-Dark
-color_menu_bg = #2f343f 100
-color_menu_border = #404552 100
-color_norm_fg = #d3dae3 100
-color_sel_bg = #5294e2 100
-color_sel_fg = #ffffff 100
-color_sep_fg = #404552 100
-EOF
-}
-
-step_configure_openbox_tint2_gtk() {
-  local ob_dir="${TARGET_HOME}/.config/openbox"
-  local t2_dir="${TARGET_HOME}/.config/tint2"
-  local gtk3_dir="${TARGET_HOME}/.config/gtk-3.0"
-  mkdir -p "$ob_dir" "$t2_dir" "$gtk3_dir"
-
-  cat >"${ob_dir}/autostart" <<'EOF'
-# Papel de parede: Azote ou padrão do Debian 13
-if [ -f "$HOME/.azotebg" ]; then
-  sh "$HOME/.azotebg" &
-else
-  DEFAULT_WP="/usr/share/images/desktop-base/default"
-  if [ -e "$DEFAULT_WP" ]; then
-    feh --bg-fill "$DEFAULT_WP" &
-  else
-    xsetroot -solid "#2b303b" &
-  fi
 fi
 
-# Barra de tarefas
-tint2 &
-
-# Bandeja do sistema
-nm-applet &
-volumeicon &
-
-# Condicionais
-command -v blueman-applet >/dev/null 2>&1 && blueman-applet &
-command -v cbatticon >/dev/null 2>&1 && cbatticon &
-EOF
-  chmod +x "${ob_dir}/autostart"
-
-  cat >"${t2_dir}/tint2rc" <<'EOF'
+echo "===> 3/5 Reescrevendo tint2rc SEM a palavra Menu..."
+mkdir -p "$HOME/.config/tint2"
+cat >"$HOME/.config/tint2/tint2rc" <<EOF
 rounded = 0
 border_width = 0
 background_color = #2f343f 100
@@ -422,13 +49,9 @@ panel_position = bottom center horizontal
 panel_layer = top
 autohide = 0
 
-# Botão do menu apenas com ícone
 button = new
 button_icon = start-here
-button_text =
 button_lclick_command = jgmenu_run
-button_font = Sans Bold 9
-button_font_color = #ffffff 100
 button_padding = 6 0
 button_background_id = 0
 
@@ -459,53 +82,38 @@ clock_background_id = 0
 clock_lclick_command = gsimplecal
 EOF
 
-  cat >"${gtk3_dir}/settings.ini" <<'EOF'
-[Settings]
-gtk-theme-name=Arc-Dark
-gtk-icon-theme-name=Papirus-Dark
-gtk-font-name=Sans 10
-gtk-application-prefer-dark-theme=1
+echo "===> 4/5 Fixando jgmenu no canto esquerdo inferior..."
+mkdir -p "$HOME/.config/jgmenu"
+cat >"$HOME/.config/jgmenu/jgmenurc" <<EOF
+tint2_look = 0
+csv_cmd = python3 $HOME/.local/bin/jgmenu-limpo.py
+position_mode = fixed
+at_pointer = 0
+menu_halign = left
+menu_valign = bottom
+menu_margin_x = 0
+menu_margin_y = 34
+stay_alive = 0
+icon_theme = Papirus-Dark
+color_menu_bg = #2f343f 100
+color_menu_border = #404552 100
+color_norm_fg = #d3dae3 100
+color_sel_bg = #5294e2 100
+color_sel_fg = #ffffff 100
+color_sep_fg = #404552 100
 EOF
 
-  cat >"${TARGET_HOME}/.gtkrc-2.0" <<'EOF'
-gtk-theme-name="Arc-Dark"
-gtk-icon-theme-name="Papirus-Dark"
-gtk-font-name="Sans 10"
-EOF
+echo "===> 5/5 Reiniciando barra e ícones da bandeja..."
+pkill -9 jgmenu 2>/dev/null || true
+pkill -9 tint2 2>/dev/null || true
+sleep 0.5
+nohup tint2 >/dev/null 2>&1 &
+sleep 1
+pkill nm-applet volumeicon cbatticon blueman-applet 2>/dev/null || true
+nohup nm-applet >/dev/null 2>&1 &
+nohup volumeicon >/dev/null 2>&1 &
+command -v blueman-applet >/dev/null 2>&1 && nohup blueman-applet >/dev/null 2>&1 &
+command -v cbatticon >/dev/null 2>&1 && nohup cbatticon >/dev/null 2>&1 &
 
-  chown -R "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.config" "${TARGET_HOME}/.local" "${TARGET_HOME}/.gtkrc-2.0"
-}
-
-step_cleanup() {
-  # Remove xterm/uxterm se estiverem instalados
-  apt-get purge -y xterm 2>/dev/null || true
-  apt-get autoremove --purge -y
-  apt-get clean
-}
-
-# ------------------------------------------------------------------------------
-# Função principal (main)
-# ------------------------------------------------------------------------------
-main() {
-  check_requirements
-
-  echo -e "${C_BOLD}Instalador Debian 13 Mínimo (Openbox + Tint2 + Apps LXDE)${C_RESET}"
-  echo -e "Usuário alvo: ${TARGET_USER} | Log: ${LOG_FILE}"
-
-  run_step "Atualizando sistema"                     step_update_system
-  run_step "Instalando base gráfica e temas"         step_install_base_desktop
-  run_step "Instalando apps de escritório e codecs"  step_install_office_and_apps
-  run_step "Detectando hardware e drivers"           step_install_hardware_conditional
-  run_step "Configurando Flatpak e OnlyOffice"       step_install_flatpak_onlyoffice
-  run_step "Configurando LightDM e Plymouth"         step_configure_lightdm_and_plymouth
-  run_step "Configurando jgmenu (Favoritos + Op. B)" step_configure_jgmenu
-  run_step "Configurando Openbox, Tint2 e GTK"       step_configure_openbox_tint2_gtk
-  run_step "Removendo xterm e limpando cache"        step_cleanup
-
-  echo ""
-  echo -e "${C_GREEN}${C_BOLD}Instalação finalizada com sucesso!${C_RESET}"
-  echo -e "Reinicie a máquina (${C_BOLD}sudo reboot${C_RESET}) para entrar no novo ambiente."
-}
-
-# Salva uma cópia completa no log enquanto exibe tudo na tela
-main "$@" 2>&1 | tee "$LOG_FILE"
+echo "[✓] CONCLUÍDO!"
+'
