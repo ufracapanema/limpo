@@ -206,4 +206,4 @@ command -v cbatticon >/dev/null 2>&1 && nohup cbatticon >/dev/null 2>&1 &
 echo ""
 echo "[✓] Atualizações aplicadas! Se for notebook, encerre a sessão e entre novamente para ativar o toque no touchpad."
 EOF
-chmod +x atualizar-maquina.sh && ./atualizar-maquina.sh
+
