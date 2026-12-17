@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ------------------------------------------------------------------------------
-# Visual: Cores, Barra de Progresso e Log Limpo
+# Visual: Cores, Barra de Progresso Real por Etapa (0-100%) e Log Limpo
 # ------------------------------------------------------------------------------
 LOG_FILE="/tmp/install-lxde.log"
 : > "$LOG_FILE"
@@ -18,7 +18,6 @@ NC='\033[0m'
 TOTAL_STEPS=10
 CURRENT_STEP=0
 
-# Esconde/restaura o cursor do terminal ao finalizar ou cancelar (Ctrl+C)
 cleanup() {
   tput cnorm 2>/dev/null || true
 }
@@ -32,15 +31,17 @@ draw_header() {
   echo "  ║        Numix • Papirus-Dark • Firefox • Impressão        ║"
   echo "  ╚══════════════════════════════════════════════════════════╝"
   echo -e "${NC}"
-  echo -e "${GRAY}  Log detalhado salvo em: ${LOG_FILE}${NC}"
+  echo -e "${GRAY}  Log detalhado: ${LOG_FILE}${NC}"
   echo ""
 }
 
-# Desenha barra de progresso: draw_bar <porcentagem> <mensagem>
+# Desenha a barra individual da etapa: draw_bar <pct> <step_label> <detail> <status_icon>
 draw_bar() {
   local pct="$1"
-  local msg="$2"
-  local width=34
+  local label="$2"
+  local detail="$3"
+  local icon="$4"
+  local width=26
   local filled=$(( pct * width / 100 ))
   local empty=$(( width - filled ))
   local bar_fill=""
@@ -49,48 +50,79 @@ draw_bar() {
   [ "$filled" -gt 0 ] && bar_fill=$(printf "%${filled}s" | tr ' ' '█')
   [ "$empty" -gt 0 ] && bar_empty=$(printf "%${empty}s" | tr ' ' '░')
 
-  printf "\r  ${CYAN}[${GREEN}%s${GRAY}%s${CYAN}]${NC} ${WHITE}%3d%%${NC}  %-42s" \
-    "$bar_fill" "$bar_empty" "$pct" "$msg"
+  # Trunca o detalhe para não quebrar a linha no terminal
+  detail="${detail:0:28}"
+
+  printf "\r\033[K  ${GRAY}[%2d/%d]${NC} ${CYAN}[${GREEN}%s${GRAY}%s${CYAN}]${NC} ${WHITE}%3d%%${NC} %s %-24s ${GRAY}%s${NC}" \
+    "$CURRENT_STEP" "$TOTAL_STEPS" "$bar_fill" "$bar_empty" "$pct" "$icon" "$label" "$detail"
 }
 
-# Executa um comando silenciosamente mostrando spinner + barra de progresso
+# Executa um comando lendo o progresso REAL do apt-get (se houver) de 0% a 100%
 run_step() {
   local label="$1"
   shift
   CURRENT_STEP=$((CURRENT_STEP + 1))
-  local start_pct=$(( (CURRENT_STEP - 1) * 100 / TOTAL_STEPS ))
-  local end_pct=$(( CURRENT_STEP * 100 / TOTAL_STEPS ))
 
+  local start_line
+  start_line=$(( $(wc -l < "$LOG_FILE") + 1 ))
   echo -e "\n=== [$CURRENT_STEP/$TOTAL_STEPS] $label ===" >> "$LOG_FILE"
 
-  # Roda o comando em segundo plano gravando tudo no log
   "$@" >> "$LOG_FILE" 2>&1 &
   local pid=$!
 
   local frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
   local i=0
-  local fake_pct="$start_pct"
+  local pct=0
+  local detail="iniciando..."
+  local last_line=""
+  local tick=0
 
   while kill -0 "$pid" 2>/dev/null; do
-    # Avança suavemente a porcentagem até 1% antes do fim da etapa
-    if [ "$fake_pct" -lt $((end_pct - 1)) ]; then
-      fake_pct=$((fake_pct + 1))
+    tick=$((tick + 1))
+    # Lê a última linha útil adicionada ao log nesta etapa
+    last_line=$(tail -n +"$start_line" "$LOG_FILE" 2>/dev/null | grep -E '^(pmstatus:|dlstatus:|Get:|Hit:|Ign:|Unpacking |Setting up |Selecting )' | tail -n 1 || true)
+
+    if [[ "$last_line" =~ ^(pmstatus|dlstatus):[^:]+:([0-9]+(\.[0-9]+)?):(.*)$ ]]; then
+      # Progresso REAL fornecido pelo APT::Status-Fd
+      local raw_pct="${BASH_REMATCH[2]}"
+      local apt_msg="${BASH_REMATCH[4]}"
+      pct=${raw_pct%.*}
+      [ "$pct" -gt 99 ] && pct=99
+      detail="$apt_msg"
+    elif [[ "$last_line" =~ ^(Unpacking|Setting\ up|Selecting)\ ([^ ]+) ]]; then
+      detail="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+      [ "$pct" -lt 95 ] && [ $((tick % 3)) -eq 0 ] && pct=$((pct + 1))
+    elif [[ "$last_line" =~ ^(Get|Hit|Ign):[0-9]+\ [^ ]+\ ([^ ]+) ]]; then
+      detail="apt: ${BASH_REMATCH[2]}"
+      [ "$pct" -lt 90 ] && [ $((tick % 4)) -eq 0 ] && pct=$((pct + 2))
+    else
+      # Para tarefas rápidas sem apt (limpeza, sed, cp), avança suavemente
+      if [ "$pct" -lt 90 ] && [ $((tick % 2)) -eq 0 ]; then
+        pct=$((pct + 5))
+      fi
     fi
-    draw_bar "$fake_pct" "${frames[$i]} $label"
+
+    draw_bar "$pct" "$label" "$detail" "${frames[$i]}"
     i=$(( (i + 1) % ${#frames[@]} ))
-    sleep 0.25
+    sleep 0.15
   done
 
   if wait "$pid"; then
-    draw_bar "$end_pct" "✔ $label"
+    draw_bar 100 "$label" "concluído" "${GREEN}✔${NC}"
     echo ""
   else
+    draw_bar "$pct" "$label" "ERRO" "${RED}✖${NC}"
     echo ""
     echo -e "\n  ${RED}✖ Falha na etapa: $label${NC}"
     echo -e "  ${YELLOW}Últimas linhas do log ($LOG_FILE):${NC}"
     tail -n 15 "$LOG_FILE" | sed 's/^/    /'
     exit 1
   fi
+}
+
+# Wrapper do apt-get que ativa o status numérico real para a barra de progresso
+apt_install() {
+  $SUDO apt-get install -y -o APT::Status-Fd=1 --no-install-recommends "$@"
 }
 
 # ------------------------------------------------------------------------------
@@ -112,19 +144,19 @@ tput civis 2>/dev/null || true
 draw_header
 
 # ------------------------------------------------------------------------------
-# Etapas da Instalação
+# Etapas da Instalação (cada uma vai de 0% a 100%)
 # ------------------------------------------------------------------------------
 
 # 1. Atualização do sistema
 step_update() {
   $SUDO apt-get update -y
-  $SUDO apt-get upgrade -y
+  $SUDO apt-get upgrade -y -o APT::Status-Fd=1
 }
-run_step "Atualizando sistema..." step_update
+run_step "Atualizando sistema" step_update
 
 # 2. Pacotes base: LXDE-core, Xorg, LightDM, polkitd, temas, PDF e navegador
 step_base() {
-  $SUDO apt-get install -y --no-install-recommends \
+  apt_install \
     sudo \
     lxde-core \
     xorg \
@@ -148,11 +180,11 @@ step_base() {
     firefox-esr \
     firefox-esr-l10n-pt-br
 }
-run_step "Instalando LXDE-core e apps..." step_base
+run_step "LXDE-core e apps" step_base
 
 # 3. Serviços de impressão
 step_print() {
-  $SUDO apt-get install -y --no-install-recommends \
+  apt_install \
     cups \
     cups-client \
     cups-bsd \
@@ -161,11 +193,11 @@ step_print() {
     printer-driver-all || true
   $SUDO systemctl enable cups || true
 }
-run_step "Instalando serviços de impressão..." step_print
+run_step "Impressão (CUPS)" step_print
 
 # 4. Compactadores + Xarchiver
 step_archive() {
-  $SUDO apt-get install -y --no-install-recommends \
+  apt_install \
     xarchiver \
     zip \
     unzip \
@@ -179,9 +211,9 @@ step_archive() {
     cabextract \
     cpio \
     unrar-free || true
-  $SUDO apt-get install -y unrar 2>/dev/null || true
+  $SUDO apt-get install -y -o APT::Status-Fd=1 unrar 2>/dev/null || true
 }
-run_step "Instalando compactadores e Xarchiver..." step_archive
+run_step "Compactadores/Xarchiver" step_archive
 
 # 5. Detecção de VM e geração do processador
 step_hw() {
@@ -192,16 +224,16 @@ step_hw() {
     echo "VM detectada: $virt_type"
     case "$virt_type" in
       kvm|qemu)
-        $SUDO apt-get install -y --no-install-recommends qemu-guest-agent spice-vdagent || true
+        apt_install qemu-guest-agent spice-vdagent || true
         ;;
       vmware)
-        $SUDO apt-get install -y --no-install-recommends open-vm-tools-desktop || true
+        apt_install open-vm-tools-desktop || true
         ;;
       oracle)
-        $SUDO apt-get install -y --no-install-recommends virtualbox-guest-x11 virtualbox-guest-utils || true
+        apt_install virtualbox-guest-x11 virtualbox-guest-utils || true
         ;;
       microsoft)
-        $SUDO apt-get install -y --no-install-recommends hyperv-daemons || true
+        apt_install hyperv-daemons || true
         ;;
     esac
   else
@@ -210,23 +242,23 @@ step_hw() {
     cpu_flags="$(awk -F: '/flags/{print $2; exit}' /proc/cpuinfo || echo "")"
 
     if [ "$cpu_vendor" = "GenuineIntel" ]; then
-      $SUDO apt-get install -y intel-microcode 2>/dev/null || true
+      $SUDO apt-get install -y -o APT::Status-Fd=1 intel-microcode 2>/dev/null || true
     elif [ "$cpu_vendor" = "AuthenticAMD" ]; then
-      $SUDO apt-get install -y amd64-microcode 2>/dev/null || true
+      $SUDO apt-get install -y -o APT::Status-Fd=1 amd64-microcode 2>/dev/null || true
     fi
 
     if echo "$cpu_flags" | grep -qw "avx2"; then
       echo "CPU moderna (AVX2): instalando drivers de aceleração..."
-      $SUDO apt-get install -y --no-install-recommends \
+      apt_install \
         mesa-va-drivers \
         mesa-vulkan-drivers \
         lm-sensors || true
       if [ "$cpu_vendor" = "GenuineIntel" ]; then
-        $SUDO apt-get install -y --no-install-recommends intel-media-va-driver thermald || true
+        apt_install intel-media-va-driver thermald || true
       fi
     else
       echo "CPU antiga (sem AVX2): ativando zram-tools..."
-      $SUDO apt-get install -y --no-install-recommends \
+      apt_install \
         zram-tools \
         libgl1-mesa-dri || true
       if [ -f /etc/default/zramswap ]; then
@@ -236,7 +268,7 @@ step_hw() {
     fi
   fi
 }
-run_step "Otimizando para CPU / VM..." step_hw
+run_step "Drivers CPU / VM" step_hw
 
 # 6. Limpeza de temas e ícones extras
 step_clean_themes() {
@@ -262,7 +294,7 @@ step_clean_themes() {
 
   $SUDO gtk-update-icon-cache -f /usr/share/icons/Papirus-Dark 2>/dev/null || true
 }
-run_step "Limpando temas e ícones extras..." step_clean_themes
+run_step "Limpando temas extras" step_clean_themes
 
 # 7. Configura Numix (preferindo escuro) e Papirus-Dark como padrão
 step_apply_themes() {
@@ -279,7 +311,7 @@ EOF
 gtk-theme-name=Numix
 gtk-icon-theme-name=Papirus-Dark
 gtk-application-prefer-dark-theme=1
-gtk-font-name=Sans 10
+gtk-font-name="Sans 10"
 gtk-cursor-theme-name=Adwaita
 EOF
 
@@ -292,7 +324,7 @@ EOF
     $SUDO sed -i 's/^#*icon-theme-name=.*/icon-theme-name=Papirus-Dark/' /etc/lightdm/lightdm-gtk-greeter.conf || true
   fi
 }
-run_step "Aplicando Numix e Papirus-Dark..." step_apply_themes
+run_step "Temas Numix e Papirus" step_apply_themes
 
 # 8. Navegador padrão
 step_browser() {
@@ -300,7 +332,7 @@ step_browser() {
     $SUDO update-alternatives --set x-www-browser /usr/bin/firefox-esr 2>/dev/null || true
   fi
 }
-run_step "Configurando Firefox ESR padrão..." step_browser
+run_step "Firefox ESR padrão" step_browser
 
 # 9. Teclado, pastas e LightDM
 step_sysconfig() {
@@ -310,14 +342,14 @@ step_sysconfig() {
   fi
   $SUDO systemctl enable lightdm
 }
-run_step "Ajustando teclado ABNT2 e LightDM..." step_sysconfig
+run_step "Teclado ABNT2 e LightDM" step_sysconfig
 
 # 10. Limpeza do apt
 step_aptclean() {
   $SUDO apt-get autoremove -y
   $SUDO apt-get clean
 }
-run_step "Limpando cache de pacotes..." step_aptclean
+run_step "Limpando cache apt" step_aptclean
 
 # ------------------------------------------------------------------------------
 # Interação final: Adicionar usuário aos grupos sudo e lpadmin
