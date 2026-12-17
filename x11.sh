@@ -88,9 +88,9 @@ apt-get install -y --no-install-recommends \
 
 
 # ==============================================================================
-# BLOCO 5: REDE, APPS BASE, ENERGIA, FLATPAK/FLATHUB, ONLYOFFICE E LIGHTDM
+# BLOCO 5: REDE, ÁUDIO, APPS BASE, ENERGIA, FLATPAK/FLATHUB, ONLYOFFICE E LIGHTDM
 # ==============================================================================
-printf "=== [5/7] Instalando rede, Chromium, temas, Xarchiver, discos, energia e Flatpak ===\n"
+printf "=== [5/7] Instalando rede, áudio, Chromium, temas, Xarchiver, discos, energia e Flatpak ===\n"
 apt-get install -y --no-install-recommends \
     network-manager \
     network-manager-gnome \
@@ -116,6 +116,9 @@ apt-get install -y --no-install-recommends \
     xz-utils \
     bzip2 \
     zstd \
+    alsa-utils \
+    volumeicon-alsa \
+    pavucontrol \
     xfce4-power-manager \
     upower \
     flatpak \
@@ -170,10 +173,10 @@ USUARIO=$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd)
 if [ -n "$USUARIO" ]; then
     HOME_DIR=$(eval echo "~$USUARIO")
 
-    # Adiciona usuário aos grupos sudo, video e input
-    usermod -aG sudo,video,input "$USUARIO"
+    # Adiciona usuário aos grupos sudo, video, input e audio
+    usermod -aG sudo,video,input,audio "$USUARIO"
 
-    # --- SUB-BLOCO 6.1: Diretórios e pastas padrão pt_BR ---
+    # --- SUB-BLOCO 6.1: Diretórios, scripts auxiliares e pastas padrão pt_BR ---
     mkdir -p "$HOME_DIR/.config/openbox"
     mkdir -p "$HOME_DIR/.config/tint2"
     mkdir -p "$HOME_DIR/.config/rofi"
@@ -181,6 +184,7 @@ if [ -n "$USUARIO" ]; then
     mkdir -p "$HOME_DIR/.config/gtk-4.0"
     mkdir -p "$HOME_DIR/.config/pcmanfm/default"
     mkdir -p "$HOME_DIR/.local/share/applications"
+    mkdir -p "$HOME_DIR/.local/bin"
 
     cat << 'EOF' > "$HOME_DIR/.config/pcmanfm/default/desktop-items-0.conf"
 [*]
@@ -188,6 +192,18 @@ wallpaper_mode=crop
 wallpaper=/usr/share/images/desktop-base/default
 desktop_bg=#1e1e1e
 EOF
+
+    # Menu de energia via Rofi (Sair / Reiniciar / Desligar)
+    cat << 'EOF' > "$HOME_DIR/.local/bin/powermenu.sh"
+#!/bin/sh
+OPCAO=$(printf "Encerrar Sessão\nReiniciar\nDesligar" | rofi -dmenu -i -p "Energia" -location 3 -anchor 3 -x-offset -4 -y-offset -38 -width 200 -lines 3)
+case "$OPCAO" in
+    "Encerrar Sessão") openbox --exit ;;
+    "Reiniciar") systemctl reboot ;;
+    "Desligar") systemctl poweroff ;;
+esac
+EOF
+    chmod +x "$HOME_DIR/.local/bin/powermenu.sh"
 
     su - "$USUARIO" -c "LANG=pt_BR.UTF-8 xdg-user-dirs-update --force" || true
 
@@ -234,6 +250,9 @@ lxpolkit &
 # Controle de energia e ícone de bateria (se houver)
 xfce4-power-manager &
 
+# Controlador de volume na bandeja do Tint2
+volumeicon &
+
 # Ícone do gerenciador de rede na bandeja
 nm-applet &
 EOF
@@ -266,6 +285,9 @@ EOF
       <item label="Energia e Bateria">
         <action name="Execute"><command>xfce4-power-manager-settings</command></action>
       </item>
+      <item label="Controle de Volume">
+        <action name="Execute"><command>pavucontrol</command></action>
+      </item>
       <item label="Conexões de Rede">
         <action name="Execute"><command>nm-connection-editor</command></action>
       </item>
@@ -290,7 +312,7 @@ EOF
 </openbox_menu>
 EOF
 
-    # --- SUB-BLOCO 6.5: Configuração e Tema Escuro do Rofi (só apps instalados + ícones) ---
+    # --- SUB-BLOCO 6.5: Configuração e Tema Escuro do Rofi (clique único + ícones) ---
     cat << 'EOF' > "$HOME_DIR/.config/rofi/config.rasi"
 configuration {
     modi: "drun";
@@ -301,6 +323,9 @@ configuration {
     disable-history: false;
     sidebar-mode: false;
     font: "DejaVu Sans 10";
+    hover-select: true;
+    me-select-entry: "";
+    me-accept-entry: "MousePrimary";
 }
 
 @theme "orchis-dark"
@@ -390,7 +415,7 @@ element-text {
 }
 EOF
 
-    # --- SUB-BLOCO 6.6: Painel Tint2 (Menu Rofi + Tarefas + Bandeja + Bateria + Relógio) ---
+    # --- SUB-BLOCO 6.6: Painel Tint2 (Menu Rofi + Tarefas + Bandeja + Bateria + Relógio + Energia) ---
     cat << 'EOF' > "$HOME_DIR/.config/tint2/tint2rc"
 # Backgrounds
 rounded = 0
@@ -408,8 +433,13 @@ border_width = 0
 background_color = #333333 100
 border_color = #333333 100
 
+rounded = 4
+border_width = 0
+background_color = #a33333 100
+border_color = #a33333 100
+
 # Panel
-panel_items = PTSBC
+panel_items = PTSBCP
 panel_size = 100% 34
 panel_margin = 0 0
 panel_padding = 4 2 4
@@ -429,6 +459,15 @@ button_font = DejaVu Sans Bold 10
 button_font_color = #ffffff 100
 button_padding = 12 4
 button_background_id = 2
+
+# Power button (Sair / Reiniciar / Desligar)
+button = new
+button_text = ⏻
+button_lclick_command = pkill rofi || sh -c "$HOME/.local/bin/powermenu.sh"
+button_font = DejaVu Sans Bold 11
+button_font_color = #ffffff 100
+button_padding = 10 4
+button_background_id = 4
 
 # Taskbar (icons only)
 taskbar_mode = single_desktop
