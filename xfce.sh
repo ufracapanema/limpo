@@ -1,0 +1,444 @@
+#!/bin/sh
+# ==============================================================================
+# Debian 13 (trixie) + XFCE mínimo, visual Windows XP em tema escuro
+# Uso (como root):  curl -fsSL URL_DO_SCRIPT | sh
+# Escolher usuário: curl -fsSL URL_DO_SCRIPT | USUARIO=joao sh
+# ==============================================================================
+set -e
+
+# Tudo fica dentro de main(): com "curl | sh", se o download cortar no meio,
+# nada é executado.
+main() {
+
+export DEBIAN_FRONTEND=noninteractive
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+TEMA_GTK="Arc-Dark"
+TEMA_ICONES="Papirus-Dark"
+WALLPAPER="/usr/share/images/desktop-base/default"
+
+# ==============================================================================
+# BLOCO 0: VERIFICAÇÕES
+# ==============================================================================
+if [ "$(id -u)" -ne 0 ]; then
+    printf "Erro: Execute este script como root (use 'su -' antes de rodar).\n" >&2
+    exit 1
+fi
+
+. /etc/os-release
+if [ "${ID:-}" != "debian" ] || [ "${VERSION_ID:-}" != "13" ]; then
+    printf "Erro: este script foi feito para o Debian 13. Detectado: %s\n" "${PRETTY_NAME:-desconhecido}" >&2
+    exit 1
+fi
+
+if [ -z "${USUARIO:-}" ]; then
+    USUARIO=$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd)
+fi
+if [ -z "$USUARIO" ] || ! id "$USUARIO" >/dev/null 2>&1; then
+    printf "Erro: nenhum usuário comum válido encontrado. Crie um com 'adduser nome'.\n" >&2
+    exit 1
+fi
+HOME_DIR=$(getent passwd "$USUARIO" | cut -d: -f6)
+GRUPO=$(id -gn "$USUARIO")
+printf "O ambiente será configurado para o usuário: %s\n" "$USUARIO"
+
+
+# ==============================================================================
+# BLOCO 1: REPOSITÓRIOS E ATUALIZAÇÃO
+# ==============================================================================
+printf "\n=== [1/7] Configurando repositórios e atualizando o sistema ===\n"
+COMP="main contrib non-free non-free-firmware"
+
+if [ -f /etc/apt/sources.list ]; then
+    cp -n /etc/apt/sources.list /etc/apt/sources.list.bak || true
+    sed -i -E '/^deb(-src)? +cdrom:/s/^/# /' /etc/apt/sources.list
+    sed -i -E "/^deb(-src)? .*(deb\.debian\.org|security\.debian\.org|ftp\.[a-z.]*debian\.org).* trixie/s/ main.*$/ $COMP/" /etc/apt/sources.list
+fi
+if [ -f /etc/apt/sources.list.d/debian.sources ]; then
+    sed -i -E "s/^Components:.*/Components: $COMP/" /etc/apt/sources.list.d/debian.sources
+fi
+if ! grep -rqsE '^(deb .*https?://.* trixie |URIs: *https?://)' /etc/apt/sources.list /etc/apt/sources.list.d/; then
+    cat >> /etc/apt/sources.list << EOF
+deb http://deb.debian.org/debian trixie $COMP
+deb http://deb.debian.org/debian trixie-updates $COMP
+deb http://security.debian.org/debian-security trixie-security $COMP
+EOF
+fi
+
+apt-get update
+apt-get upgrade -y
+
+
+# ==============================================================================
+# BLOCO 2: IDIOMA pt_BR E TECLADO ABNT2
+# ==============================================================================
+printf "\n=== [2/7] Configurando idioma pt_BR.UTF-8 e teclado ABNT2 ===\n"
+apt-get install -y --no-install-recommends locales keyboard-configuration console-setup
+
+sed -i 's/^# *pt_BR.UTF-8/pt_BR.UTF-8/' /etc/locale.gen
+locale-gen
+update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en
+
+cat > /etc/default/keyboard << 'EOF'
+XKBMODEL="abnt2"
+XKBLAYOUT="br"
+XKBVARIANT=""
+XKBOPTIONS=""
+BACKSPACE="guess"
+EOF
+setupcon -k --force || true
+
+
+# ==============================================================================
+# BLOCO 3: XORG, FIRMWARE E PLYMOUTH
+# ==============================================================================
+printf "\n=== [3/7] Instalando Xorg, firmware e Plymouth ===\n"
+apt-get install -y --no-install-recommends \
+    xserver-xorg xserver-xorg-input-libinput x11-xserver-utils xinit \
+    libgl1-mesa-dri dbus-x11 dbus-user-session libpam-systemd polkitd pkexec \
+    systemd-timesyncd ca-certificates curl sudo \
+    firmware-linux firmware-misc-nonfree firmware-iwlwifi firmware-realtek \
+    firmware-atheros firmware-brcm80211 firmware-amd-graphics firmware-sof-signed \
+    plymouth plymouth-themes desktop-base
+
+if grep -q GenuineIntel /proc/cpuinfo; then
+    apt-get install -y intel-microcode
+elif grep -q AuthenticAMD /proc/cpuinfo; then
+    apt-get install -y amd64-microcode
+fi
+
+if [ -f /etc/default/grub ]; then
+    if ! grep -Eq '^GRUB_CMDLINE_LINUX_DEFAULT=.*splash' /etc/default/grub; then
+        sed -i -E 's/^GRUB_CMDLINE_LINUX_DEFAULT="(.*)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 splash"/' /etc/default/grub
+    fi
+    update-grub
+fi
+
+if plymouth-set-default-theme --list | grep -qx ceratopsian; then
+    plymouth-set-default-theme -R ceratopsian
+else
+    plymouth-set-default-theme -R spinner
+fi
+
+
+# ==============================================================================
+# BLOCO 4: XFCE MÍNIMO, TEMAS E LIGHTDM
+# ==============================================================================
+printf "\n=== [4/7] Instalando XFCE, temas e LightDM ===\n"
+apt-get install -y --no-install-recommends \
+    xfce4-session xfwm4 xfdesktop4 xfce4-settings xfce4-panel xfconf \
+    xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin \
+    xfce4-power-manager xfce4-power-manager-plugins upower \
+    xfce4-notifyd xfce4-terminal xfce4-taskmanager \
+    picom lxpolkit arc-theme papirus-icon-theme hicolor-icon-theme \
+    librsvg2-common fonts-dejavu-core fonts-liberation \
+    xdg-user-dirs xdg-utils desktop-file-utils at-spi2-core \
+    lightdm lightdm-gtk-greeter accountsservice
+
+
+# ==============================================================================
+# BLOCO 5: REDE, ÁUDIO, IMPRESSÃO, PROGRAMAS, FLATPAK E ONLYOFFICE
+# ==============================================================================
+printf "\n=== [5/7] Instalando programas, Flatpak e OnlyOffice ===\n"
+apt-get install -y --no-install-recommends \
+    network-manager network-manager-gnome wpasupplicant iw \
+    pipewire-audio pavucontrol rtkit alsa-utils \
+    cups cups-filters cups-pk-helper system-config-printer printer-driver-all \
+    ipp-usb avahi-daemon libnss-mdns \
+    thunar thunar-volman thunar-archive-plugin tumbler \
+    gvfs gvfs-backends gvfs-fuse \
+    firefox-esr firefox-esr-l10n-pt-br \
+    arandr hardinfo2 fastfetch \
+    xarchiver zip unzip 7zip unrar bzip2 xz-utils zstd lz4 lzip lzop arj cabextract \
+    gnome-disk-utility udisks2 ntfs-3g exfatprogs dosfstools \
+    btrfs-progs xfsprogs f2fs-tools hfsprogs \
+    flatpak xdg-desktop-portal-gtk
+
+flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+if ! flatpak install -y --noninteractive flathub org.onlyoffice.desktopeditors; then
+    AVISO_OFFICE=1
+fi
+
+# LightDM: usuário listado e já selecionado, tema escuro, wallpaper do Debian
+mkdir -p /etc/lightdm/lightdm.conf.d /etc/lightdm/lightdm-gtk-greeter.conf.d
+cat > /etc/lightdm/lightdm.conf.d/90-xfce-xp.conf << 'EOF'
+[Seat:*]
+greeter-session=lightdm-gtk-greeter
+greeter-hide-users=false
+greeter-show-manual-login=false
+user-session=xfce
+EOF
+
+cat > /etc/lightdm/lightdm-gtk-greeter.conf.d/90-xfce-xp.conf << EOF
+[greeter]
+theme-name=$TEMA_GTK
+icon-theme-name=$TEMA_ICONES
+font-name=DejaVu Sans 10
+background=$WALLPAPER
+user-background=false
+EOF
+
+mkdir -p /var/lib/lightdm/.cache/lightdm-gtk-greeter
+printf '[greeter]\nlast-user=%s\nlast-session=xfce\n' "$USUARIO" \
+    > /var/lib/lightdm/.cache/lightdm-gtk-greeter/state
+chown -R lightdm:lightdm /var/lib/lightdm/.cache
+
+
+# ==============================================================================
+# BLOCO 6: PERFIL DO USUÁRIO (VISUAL WINDOWS XP)
+# ==============================================================================
+printf "\n=== [6/7] Configurando o XFCE de %s ===\n" "$USUARIO"
+usermod -aG sudo,video,input,audio,lpadmin "$USUARIO"
+
+CFG="$HOME_DIR/.config"
+XML="$CFG/xfce4/xfconf/xfce-perchannel-xml"
+if [ -d "$CFG/xfce4" ]; then
+    mv "$CFG/xfce4" "$CFG/xfce4.bak.$(date +%Y%m%d-%H%M%S)"
+fi
+mkdir -p "$XML" "$CFG/xfce4/panel/launcher-4" "$CFG/xfce4/panel/launcher-5" \
+    "$CFG/autostart" "$CFG/picom" "$HOME_DIR/.local/bin"
+
+# --- 6.1: Tema, ícones e fonte ---
+cat > "$XML/xsettings.xml" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xsettings" version="1.0">
+  <property name="Net" type="empty">
+    <property name="ThemeName" type="string" value="$TEMA_GTK"/>
+    <property name="IconThemeName" type="string" value="$TEMA_ICONES"/>
+  </property>
+  <property name="Gtk" type="empty">
+    <property name="FontName" type="string" value="DejaVu Sans 10"/>
+  </property>
+</channel>
+EOF
+
+# --- 6.2: Janelas (botões à direita, como no XP) ---
+cat > "$XML/xfwm4.xml" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfwm4" version="1.0">
+  <property name="general" type="empty">
+    <property name="theme" type="string" value="$TEMA_GTK"/>
+    <property name="button_layout" type="string" value="O|HMC"/>
+    <property name="title_alignment" type="string" value="left"/>
+    <property name="use_compositing" type="bool" value="false"/>
+    <property name="workspace_count" type="int" value="1"/>
+  </property>
+</channel>
+EOF
+
+# --- 6.3: Ícones da área de trabalho ---
+cat > "$XML/xfce4-desktop.xml" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-desktop" version="1.0">
+  <property name="desktop-icons" type="empty">
+    <property name="style" type="int" value="2"/>
+    <property name="file-icons" type="empty">
+      <property name="show-home" type="bool" value="true"/>
+      <property name="show-filesystem" type="bool" value="true"/>
+      <property name="show-trash" type="bool" value="true"/>
+      <property name="show-removable" type="bool" value="true"/>
+    </property>
+  </property>
+</channel>
+EOF
+
+# --- 6.4: Barra de tarefas ---
+# Iniciar | mostrar área de trabalho | atalhos | janelas | bandeja | relógio
+cat > "$XML/xfce4-panel.xml" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-panel" version="1.0">
+  <property name="configver" type="int" value="2"/>
+  <property name="panels" type="array">
+    <value type="int" value="1"/>
+    <property name="dark-mode" type="bool" value="true"/>
+    <property name="panel-1" type="empty">
+      <property name="position" type="string" value="p=8;x=0;y=0"/>
+      <property name="position-locked" type="bool" value="true"/>
+      <property name="length" type="double" value="100"/>
+      <property name="size" type="uint" value="32"/>
+      <property name="icon-size" type="uint" value="22"/>
+      <property name="plugin-ids" type="array">
+        <value type="int" value="1"/>
+        <value type="int" value="2"/>
+        <value type="int" value="3"/>
+        <value type="int" value="4"/>
+        <value type="int" value="5"/>
+        <value type="int" value="6"/>
+        <value type="int" value="7"/>
+        <value type="int" value="8"/>
+        <value type="int" value="9"/>
+        <value type="int" value="10"/>
+        <value type="int" value="11"/>
+        <value type="int" value="12"/>
+      </property>
+    </property>
+  </property>
+  <property name="plugins" type="empty">
+    <property name="plugin-1" type="string" value="whiskermenu">
+      <property name="button-title" type="string" value="Iniciar"/>
+      <property name="show-button-title" type="bool" value="true"/>
+      <property name="button-icon" type="string" value="distributor-logo-debian"/>
+    </property>
+    <property name="plugin-2" type="string" value="separator"/>
+    <property name="plugin-3" type="string" value="showdesktop"/>
+    <property name="plugin-4" type="string" value="launcher">
+      <property name="items" type="array">
+        <value type="string" value="firefox-esr.desktop"/>
+      </property>
+    </property>
+    <property name="plugin-5" type="string" value="launcher">
+      <property name="items" type="array">
+        <value type="string" value="thunar.desktop"/>
+      </property>
+    </property>
+    <property name="plugin-6" type="string" value="separator">
+      <property name="style" type="uint" value="2"/>
+    </property>
+    <property name="plugin-7" type="string" value="tasklist">
+      <property name="show-labels" type="bool" value="true"/>
+      <property name="grouping" type="uint" value="0"/>
+      <property name="flat-buttons" type="bool" value="false"/>
+      <property name="show-handle" type="bool" value="false"/>
+    </property>
+    <property name="plugin-8" type="string" value="separator">
+      <property name="expand" type="bool" value="true"/>
+      <property name="style" type="uint" value="0"/>
+    </property>
+    <property name="plugin-9" type="string" value="systray">
+      <property name="square-icons" type="bool" value="true"/>
+    </property>
+    <property name="plugin-10" type="string" value="pulseaudio">
+      <property name="enable-keyboard-shortcuts" type="bool" value="true"/>
+      <property name="mixer-command" type="string" value="pavucontrol"/>
+    </property>
+    <property name="plugin-11" type="string" value="power-manager-plugin"/>
+    <property name="plugin-12" type="string" value="clock">
+      <property name="mode" type="uint" value="2"/>
+      <property name="digital-layout" type="uint" value="3"/>
+      <property name="digital-time-format" type="string" value="%H:%M"/>
+      <property name="tooltip-format" type="string" value="%A, %d de %B de %Y"/>
+    </property>
+  </property>
+</channel>
+EOF
+
+cp /usr/share/applications/firefox-esr.desktop "$CFG/xfce4/panel/launcher-4/"
+cp /usr/share/applications/thunar.desktop "$CFG/xfce4/panel/launcher-5/"
+
+# --- 6.5: Picom (cantos arredondados sem pontas pretas) ---
+if systemd-detect-virt --vm --quiet; then
+    BACKEND="xrender"
+else
+    BACKEND="glx"
+fi
+
+cat > "$CFG/picom/picom.conf" << EOF
+backend = "$BACKEND";
+vsync = true;
+corner-radius = 8;
+detect-rounded-corners = true;
+detect-client-opacity = true;
+shadow = true;
+shadow-radius = 10;
+shadow-opacity = 0.35;
+shadow-offset-x = -8;
+shadow-offset-y = -8;
+fading = false;
+
+rounded-corners-exclude = [
+  "window_type = 'dock'",
+  "window_type = 'desktop'",
+  "fullscreen"
+];
+shadow-exclude = [
+  "window_type = 'dock'",
+  "window_type = 'desktop'",
+  "_GTK_FRAME_EXTENTS@"
+];
+EOF
+
+cat > "$CFG/autostart/picom.desktop" << EOF
+[Desktop Entry]
+Type=Application
+Name=Picom
+Exec=picom --config "$CFG/picom/picom.conf"
+OnlyShowIn=XFCE;
+EOF
+
+cat > "$CFG/autostart/lxpolkit.desktop" << 'EOF'
+[Desktop Entry]
+Type=Application
+Name=Agente de autenticação
+Exec=lxpolkit
+OnlyShowIn=XFCE;
+EOF
+
+# --- 6.6: Papel de parede do Debian (aplicado só no primeiro login) ---
+# O XFCE guarda o wallpaper por nome de monitor, que só existe com o X aberto.
+cat > "$HOME_DIR/.local/bin/wallpaper-inicial.sh" << EOF
+#!/bin/sh
+sleep 4
+for m in \$(xrandr --query | awk '/ connected/ {print \$1}'); do
+    base="/backdrop/screen0/monitor\$m/workspace0"
+    xfconf-query -c xfce4-desktop -p "\$base/last-image" -n -t string -s "$WALLPAPER"
+    xfconf-query -c xfce4-desktop -p "\$base/image-style" -n -t int -s 5
+done
+rm -f "$CFG/autostart/wallpaper-inicial.desktop"
+EOF
+chmod +x "$HOME_DIR/.local/bin/wallpaper-inicial.sh"
+
+cat > "$CFG/autostart/wallpaper-inicial.desktop" << EOF
+[Desktop Entry]
+Type=Application
+Name=Papel de parede inicial
+Exec="$HOME_DIR/.local/bin/wallpaper-inicial.sh"
+OnlyShowIn=XFCE;
+EOF
+
+chown -R "$USUARIO:$GRUPO" "$CFG" "$HOME_DIR/.local"
+su - "$USUARIO" -c "LANG=pt_BR.UTF-8 xdg-user-dirs-update --force" || true
+
+
+# ==============================================================================
+# BLOCO 7: SERVIÇOS, REDE E LIMPEZA
+# ==============================================================================
+printf "\n=== [7/7] Ativando serviços e limpando ===\n"
+
+# O NetworkManager ignora interfaces listadas em /etc/network/interfaces.
+# Só libera se não houver IP fixo. Vale a partir do próximo boot.
+IFACES=/etc/network/interfaces
+if [ -f "$IFACES" ]; then
+    if grep -Eq '^[[:space:]]*iface .* static' "$IFACES"; then
+        AVISO_REDE=1
+    else
+        cp -n "$IFACES" "$IFACES.bak" || true
+        cat > "$IFACES" << 'EOF'
+source /etc/network/interfaces.d/*
+
+auto lo
+iface lo inet loopback
+EOF
+    fi
+fi
+
+systemctl enable NetworkManager lightdm cups avahi-daemon systemd-timesyncd
+systemctl set-default graphical.target
+
+apt-get autoremove -y
+apt-get clean
+
+printf "\n=================================================================\n"
+printf "Instalação concluída! Reinicie com: reboot\n"
+if [ -n "${AVISO_OFFICE:-}" ]; then
+    printf "AVISO: o OnlyOffice falhou. Depois do reboot, rode:\n"
+    printf "  flatpak install flathub org.onlyoffice.desktopeditors\n"
+fi
+if [ -n "${AVISO_REDE:-}" ]; then
+    printf "AVISO: IP fixo detectado, %s não foi alterado.\n" "$IFACES"
+fi
+printf "=================================================================\n"
+
+}
+
+# </dev/null impede que apt, flatpak etc. "comam" o resto do script vindo do pipe
+main "$@" </dev/null
