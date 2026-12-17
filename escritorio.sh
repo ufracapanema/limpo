@@ -3,11 +3,11 @@ set -euo pipefail
 
 # ==============================================================================
 # Debian 13 (Trixie) - Desktop Mínimo de Escritório (Openbox + Tint2 + LXDE)
-# Saída padrão em tempo real, função main() e jgmenu fixo à esquerda.
+# Saída padrão em tempo real, função main(), touchpad auto e xdg-user-dirs.
 # ==============================================================================
 
 LOG_FILE="/var/log/debian13-minimo-desktop.log"
-TOTAL_STEPS=9
+TOTAL_STEPS=10
 CURRENT_STEP=0
 
 # Cores simples para os cabeçalhos das etapas
@@ -87,6 +87,7 @@ step_install_base_desktop() {
     lightdm lightdm-gtk-greeter \
     plymouth plymouth-themes \
     feh azote desktop-base x11-xserver-utils \
+    xdg-user-dirs \
     python3 \
     papirus-icon-theme arc-theme lxappearance
 }
@@ -95,6 +96,7 @@ step_install_office_and_apps() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get install -y --no-install-recommends \
     firefox-esr \
+    mousepad \
     pcmanfm gvfs gvfs-backends \
     ntfs-3g exfatprogs dosfstools btrfs-progs f2fs-tools udisks2 \
     xarchiver zip unzip p7zip-full unrar-free \
@@ -121,7 +123,7 @@ step_install_hardware_conditional() {
     echo "Bluetooth não detectado: pulando."
   fi
 
-# Bateria / Notebook (só se detectar bateria)
+  # Bateria / Notebook (só se detectar bateria) + toque para clicar no touchpad
   if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
     echo "Bateria detectada (notebook): instalando cbatticon e ativando toque no touchpad..."
     apt-get install -y --no-install-recommends cbatticon xserver-xorg-input-libinput
@@ -138,7 +140,7 @@ Section "InputClass"
 EndSection
 EOF
   else
-    echo "Desktop sem bateria detectado: pulando cbatticon e configuração de touchpad."
+    echo "Desktop sem bateria detectado: pulando cbatticon e touchpad."
   fi
 
   # Drivers de vídeo (análise via lspci)
@@ -154,7 +156,7 @@ EOF
       apt-get install -y --no-install-recommends firmware-amd-graphics || true
     fi
     if echo "$vga_info" | grep -iq "nvidia"; then
-      echo "GPU NVIDIA detectada: instalando driver livre/base (nvidia-detect disponível para proprietário se desejar)."
+      echo "GPU NVIDIA detectada: instalando utilitário nvidia-detect..."
       apt-get install -y --no-install-recommends nvidia-detect || true
     fi
   fi
@@ -168,7 +170,6 @@ step_install_flatpak_onlyoffice() {
 }
 
 step_configure_lightdm_and_plymouth() {
-  # LightDM: mostrar lista de usuários + tema escuro
   mkdir -p /etc/lightdm/lightdm.conf.d
   cat >/etc/lightdm/lightdm.conf.d/50-show-users.conf <<'EOF'
 [Seat:*]
@@ -185,7 +186,6 @@ clock-format = %d/%m/%Y  %H:%M
 indicators = ~host;~spacer;~clock;~spacer;~session;~a11y;~power
 EOF
 
-  # Plymouth: tema spinfinity + quiet splash no GRUB
   plymouth-set-default-theme -R spinfinity || true
 
   if [[ -f /etc/default/grub ]]; then
@@ -196,6 +196,11 @@ EOF
   fi
 
   systemctl enable lightdm NetworkManager cups
+}
+
+step_create_user_dirs() {
+  echo "Criando pastas padrão em ${TARGET_HOME} para o usuário ${TARGET_USER}..."
+  su - "$TARGET_USER" -c "xdg-user-dirs-update"
 }
 
 step_configure_jgmenu() {
@@ -230,7 +235,6 @@ IGNORED_CATEGORIES = {
     "PackageManager", "X-GNOME-Settings-Panel", "X-LXDE-Settings"
 }
 
-# Firefox e LXTerminal aparecem nas categorias; apenas configs e xterm/uxterm ficam ocultos
 HIDDEN_NAMES = {
     "azote", "lxrandr", "lxappearance", "pavucontrol",
     "system-config-printer", "obconf", "openbox",
@@ -292,30 +296,25 @@ def main():
                     seen_names.add(name_low)
                     break
 
-    # Garante Firefox em Internet e LXTerminal em Sistema mesmo se o .desktop variar
     if not any("firefox" in n.lower() for n, _, _ in buckets["Network"]):
         buckets["Network"].append(("Firefox ESR", "firefox-esr", "firefox-esr"))
     if not any("lxterminal" in n.lower() for n, _, _ in buckets["System"]):
         buckets["System"].append(("LXTerminal", "lxterminal", "utilities-terminal"))
 
-    # Favoritos no topo
     print("Navegador,firefox-esr,firefox-esr")
     print("Gerenciador de Arquivos,pcmanfm,system-file-manager")
     print("Terminal,lxterminal,utilities-terminal")
     print("^sep()")
 
-    # Categorias principais
     for key, label, icon in CATEGORY_PRIORITY:
         items = sorted(buckets[key], key=lambda x: x[0].lower())
         if not items:
             continue
         print(f"{label},^checkout({key}),{icon}")
 
-    # Submenu Configurações (Opção B)
     print("^sep()")
     print("Configurações,^checkout(CONFIG),preferences-system")
 
-    # Botões de energia
     print("^sep()")
     print("Encerrar sessão,openbox --exit,system-log-out")
     print("Reiniciar,systemctl reboot,system-reboot")
@@ -344,16 +343,16 @@ if __name__ == "__main__":
 PYEOF
   chmod +x "${bin_dir}/jgmenu-limpo.py"
 
-  # Fixo no canto esquerdo inferior, colado acima da barra do Tint2 (34px)
   cat >"${jg_dir}/jgmenurc" <<EOF
 tint2_look = 0
 csv_cmd = python3 ${bin_dir}/jgmenu-limpo.py
 position_mode = fixed
+at_pointer = 0
 menu_halign = left
 menu_valign = bottom
 menu_margin_x = 0
 menu_margin_y = 34
-stay_alive = 1
+stay_alive = 0
 icon_theme = Papirus-Dark
 color_menu_bg = #2f343f 100
 color_menu_border = #404552 100
@@ -422,13 +421,9 @@ panel_position = bottom center horizontal
 panel_layer = top
 autohide = 0
 
-# Botão do menu apenas com ícone
 button = new
 button_icon = start-here
-button_text =
 button_lclick_command = jgmenu_run
-button_font = Sans Bold 9
-button_font_color = #ffffff 100
 button_padding = 6 0
 button_background_id = 0
 
@@ -477,8 +472,7 @@ EOF
 }
 
 step_cleanup() {
-  # Remove xterm/uxterm se estiverem instalados
-  apt-get purge -y xterm 2>/dev/null || true
+  apt-get purge -y vim vim-runtime xterm 2>/dev/null || true
   apt-get autoremove --purge -y
   apt-get clean
 }
@@ -498,14 +492,14 @@ main() {
   run_step "Detectando hardware e drivers"           step_install_hardware_conditional
   run_step "Configurando Flatpak e OnlyOffice"       step_install_flatpak_onlyoffice
   run_step "Configurando LightDM e Plymouth"         step_configure_lightdm_and_plymouth
+  run_step "Criando pastas padrão do usuário"        step_create_user_dirs
   run_step "Configurando jgmenu (Favoritos + Op. B)" step_configure_jgmenu
   run_step "Configurando Openbox, Tint2 e GTK"       step_configure_openbox_tint2_gtk
-  run_step "Removendo xterm e limpando cache"        step_cleanup
+  run_step "Removendo xterm/vim e limpando cache"    step_cleanup
 
   echo ""
   echo -e "${C_GREEN}${C_BOLD}Instalação finalizada com sucesso!${C_RESET}"
   echo -e "Reinicie a máquina (${C_BOLD}sudo reboot${C_RESET}) para entrar no novo ambiente."
 }
 
-# Salva uma cópia completa no log enquanto exibe tudo na tela
 main "$@" 2>&1 | tee "$LOG_FILE"
